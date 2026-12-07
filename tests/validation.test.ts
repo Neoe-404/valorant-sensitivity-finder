@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_SETTINGS } from "../types/settings";
-import type { HistoryRecord, SessionSnapshot } from "../types";
+import type { HistoryRecord, SessionSnapshot, TestMode } from "../types";
 import {
   parsePlayerSettings,
   validateSettingsInput,
@@ -22,6 +22,7 @@ describe("parsePlayerSettings", () => {
     expect(result).not.toBeNull();
     expect(result?.mode).toBe(DEFAULT_SETTINGS.mode);
     expect(result?.screenWidth).toBe(DEFAULT_SETTINGS.screenWidth);
+    expect(result?.screenHeight).toBe(DEFAULT_SETTINGS.screenHeight);
     expect(result?.crosshairColor).toBe(DEFAULT_SETTINGS.crosshairColor);
 
     const badEnums = parsePlayerSettings({
@@ -32,6 +33,29 @@ describe("parsePlayerSettings", () => {
     });
     expect(badEnums?.mode).toBe(DEFAULT_SETTINGS.mode);
     expect(badEnums?.crosshairColor).toBe(DEFAULT_SETTINGS.crosshairColor);
+  });
+
+  it("accepts an explicit valid screen size", () => {
+    const result = parsePlayerSettings({
+      dpi: 800,
+      baseSensitivity: 0.35,
+      screenWidth: 2560,
+      screenHeight: 1440,
+    });
+    expect(result?.screenWidth).toBe(2560);
+    expect(result?.screenHeight).toBe(1440);
+  });
+
+  it("rejects a present-but-illegal screen size instead of silently falling back to 1920x1080", () => {
+    const base = { dpi: 800, baseSensitivity: 0.35 };
+    expect(parsePlayerSettings({ ...base, screenWidth: 0 })).toBeNull();
+    expect(parsePlayerSettings({ ...base, screenWidth: -1 })).toBeNull();
+    expect(parsePlayerSettings({ ...base, screenWidth: 30001 })).toBeNull();
+    expect(parsePlayerSettings({ ...base, screenWidth: "1920" })).toBeNull();
+    expect(parsePlayerSettings({ ...base, screenWidth: NaN })).toBeNull();
+    expect(parsePlayerSettings({ ...base, screenHeight: 0 })).toBeNull();
+    expect(parsePlayerSettings({ ...base, screenHeight: 30001 })).toBeNull();
+    expect(parsePlayerSettings({ ...base, screenHeight: "1080" })).toBeNull();
   });
 
   it("no longer carries the removed preference fields", () => {
@@ -233,6 +257,33 @@ describe("isSessionSnapshot", () => {
       calibration: { ...validSnapshot.calibration, hitRate: 1.5 },
     };
     expect(isSessionSnapshot(badRate)).toBe(false);
+  });
+
+  it("accepts a movement-basis calibration and rejects an unknown speed basis", () => {
+    // 旧纪录没有 moveSpeedBasis，仍按旧定义接受；新纪录带 "movement" 也接受。
+    const movement = {
+      ...validSnapshot,
+      calibration: { ...validSnapshot.calibration, moveSpeedBasis: "movement" },
+    };
+    expect(isSessionSnapshot(movement)).toBe(true);
+    const unknown = {
+      ...validSnapshot,
+      calibration: { ...validSnapshot.calibration, moveSpeedBasis: "reaction" },
+    };
+    expect(isSessionSnapshot(unknown)).toBe(false);
+  });
+
+  it("types snapshot mode as TestMode and rejects an unknown mode", () => {
+    const mode: TestMode = validSnapshot.settings.mode;
+    expect(mode).toBe("standard");
+    expect(isSessionSnapshot({
+      ...validSnapshot,
+      settings: { ...validSnapshot.settings, mode: "fast" },
+    })).toBe(false);
+    expect(isSessionSnapshot({
+      ...validSnapshot,
+      settings: { ...validSnapshot.settings, mode: "quick" },
+    })).toBe(true);
   });
 
   it("rejects missing identity fields and non-objects", () => {

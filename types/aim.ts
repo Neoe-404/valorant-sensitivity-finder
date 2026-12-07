@@ -6,6 +6,13 @@
 
 /* ---------- 通用 ---------- */
 
+/**
+ * 场景结果的显式种类（Round 8）。
+ * recordResult 按 kind 分派，不再用 `in` 探查字段区分测试：
+ * 字段改名不再会让结果被默默分到另一项——分派只看 kind。
+ */
+export type SceneKind = "flick" | "tracking" | "micro";
+
 /* ---------- Flick Test ---------- */
 
 export interface FlickTargetRecord {
@@ -55,6 +62,8 @@ export interface FlickScoreBreakdown {
 }
 
 export interface FlickResult {
+  /** 显式种类：甩枪（Round 8，分派依据，见 SceneKind）。 */
+  kind: "flick";
   attempts: number;
   hits: number;
   misses: number;
@@ -94,6 +103,8 @@ export interface TrackingScoreBreakdown {
 }
 
 export interface TrackingResult {
+  /** 显式种类：跟枪（Round 8，分派依据，见 SceneKind）。 */
+  kind: "tracking";
   durationMs: number;
   sampleCount: number;
   avgError: number;
@@ -143,6 +154,8 @@ export interface MicroScoreBreakdown {
 }
 
 export interface MicroResult {
+  /** 显式种类：微调（Round 8，分派依据，见 SceneKind）。 */
+  kind: "micro";
   attempts: number;
   hits: number;
   misses: number;
@@ -164,8 +177,17 @@ export interface MicroResult {
 export interface CalibrationResult {
   durationMs: number;
   clicks: number;
-  /** 已点击目标的累计移动距离 / 累计点击延迟，单位 px/s */
+  /**
+   * 平均移动速度 px/s。Round 5 起：已点击目标的累计移动距离 / 累计纯移动时间
+   * （首次移动 -> 点击），不再含反应时间；未检测到首次移动的目标不计入。
+   */
   avgMoveSpeed: number;
+  /**
+   * avgMoveSpeed 的分母定义。"movement"：纯移动时间（首次移动 -> 点击）；
+   * "click-delay"：旧定义，目标出现 -> 点击（含反应时间）。旧纪录没有逐目标
+   * 首次移动时间，无法重算，缺省即按旧定义解读（见 buildAimProfile）。
+   */
+  moveSpeedBasis?: "movement" | "click-delay";
   /** 平均点击延迟 ms（目标出现 -> 点击） */
   avgClickDelay: number;
   /** 点击过的目标与各自起始准星的平均距离 px */
