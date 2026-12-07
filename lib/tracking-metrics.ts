@@ -1,7 +1,4 @@
-import { mean, median, percentile, standardDeviation } from "./statistics";
 import type { TrackingSample } from "@/types";
-
-export type TrackingScoringMethod = "time" | "frames";
 
 interface TrackingMetrics {
   durationMs: number;
@@ -129,39 +126,18 @@ function summarizeByTime(samples: TrackingSample[], errors: number[], radius: nu
   };
 }
 
-/** 旧进度已保存部分旧分数，续测时沿用当时的逐帧规则。 */
-function summarizeByFrames(samples: TrackingSample[], errors: number[], radius: number): TrackingMetrics {
-  let velocitySum = 0;
-  const jitter: number[] = [];
-  for (let i = 1; i < samples.length; i++) {
-    const previous = samples[i - 1];
-    const current = samples[i];
-    const dtSec = (current.t - previous.t) / 1000;
-    if (dtSec <= 0) continue;
-    const cursorSpeed = Math.hypot(current.cursorX - previous.cursorX, current.cursorY - previous.cursorY) / dtSec;
-    const targetSpeed = Math.hypot(current.targetX - previous.targetX, current.targetY - previous.targetY) / dtSec;
-    velocitySum += Math.abs(cursorSpeed - targetSpeed) / Math.max(targetSpeed, MIN_TARGET_SPEED);
-    jitter.push(Math.abs(errors[i] - errors[i - 1]) / dtSec);
-  }
-  return {
-    durationMs: samples[samples.length - 1].t - samples[0].t,
-    avgError: mean(errors),
-    medianError: median(errors),
-    p95Error: percentile(errors, 95),
-    errorStd: standardDeviation(errors),
-    coverage: errors.filter((error) => error <= radius).length / samples.length,
-    velocityDiffRatio: velocitySum / samples.length,
-    jitter: percentile(jitter, 75),
-  };
-}
-
+/**
+ * 跟枪指标一律按时间加权汇总（v2 起）：
+ * 同一段运动在不同采样率下应得同一分数，逐帧计数会让高帧率下的
+ * 短暂抖动被过度加权。
+ * （Round 18：旧的逐帧汇总 summarizeByFrames 随 v1 进度的迁移而删除。）
+ */
 export function trackingMetrics(
   samples: TrackingSample[],
   radius: number,
-  method: TrackingScoringMethod,
 ): TrackingMetrics | null {
   if (!samples.length || !Number.isFinite(radius) || radius <= 0) return null;
   const errors = samples.map((sample) => Math.hypot(sample.cursorX - sample.targetX, sample.cursorY - sample.targetY));
   if (errors.some((error) => !Number.isFinite(error))) return null;
-  return method === "frames" ? summarizeByFrames(samples, errors, radius) : summarizeByTime(samples, errors, radius);
+  return summarizeByTime(samples, errors, radius);
 }

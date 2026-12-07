@@ -4,8 +4,8 @@
  * 第一版用于本地；键名前缀预留未来迁移 Supabase 时使用同一数据模型。
  */
 
-import type { HistoryRecord, PlayerSettings, SessionSnapshot, TestProgress } from "@/types";
-import { isBackupRecord, isHistoryRecord, isSessionSnapshot, parsePlayerSettings, parseResultExport, parseTestProgress } from "./validation";
+import type { ABVerification, HistoryRecord, PlayerSettings, SessionSnapshot, TestProgress } from "@/types";
+import { isABVerification, isBackupRecord, isHistoryRecord, isSessionSnapshot, parsePlayerSettings, parseResultExport, parseTestProgress } from "./validation";
 import { bestMeasuredCandidate, historyRecordFromSnapshot } from "./result-record";
 
 const KEYS = {
@@ -156,6 +156,29 @@ export function addHistoryRecord(record: HistoryRecord): HistoryRecord[] | null 
 
 export function deleteHistoryRecord(id: string): HistoryRecord[] | null {
   return removeHistoryRecords(id);
+}
+
+/**
+ * 把盲测 A/B 结果附加到已有历史记录的快照上（原地更新，不新增记录，
+ * 不改推荐值与成绩）。最近结果（lastSession）是同一快照时同步更新。
+ * 记录不存在或结果非法时返回 false，调用方应把结论当场展示给用户，
+ * 避免静默丢失。
+ */
+export function saveABVerification(id: string, verification: ABVerification): boolean {
+  if (typeof window === "undefined" || !isABVerification(verification)) return false;
+  const history = loadHistory();
+  const record = history.find((r) => r.id === id);
+  if (!record) return false;
+  const updated: HistoryRecord = {
+    ...record,
+    snapshot: { ...record.snapshot, abVerification: verification },
+  };
+  if (!isHistoryRecord(updated)) return false;
+  const next = history.map((r) => (r.id === id ? updated : r));
+  if (!saveHistory(next)) return false;
+  const saved = readSavedLastSession();
+  if (saved?.id === id) saveLastSession(updated.snapshot);
+  return true;
 }
 
 export function clearHistory(): HistoryRecord[] | null {

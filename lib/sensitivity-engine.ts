@@ -12,11 +12,14 @@
  *    区间 = 候选池 sens 范围夹紧推荐值 ± 最新步长（有最小半宽，单一候选池
  *    保持对称区间）；置信度由区间宽度、top 差距、候选池大小和完成轮数
  *    共同决定，单一候选池或过窄区间会降级。
+ *    （Round 18：旧的 all-high 推荐——跨过低分点去平均另一侧高分——
+ *    已随 v1–v5 进度的迁移而删除；旧进度按 v10 语义续测，见
+ *    lib/validation.ts 的迁移注释。）
  */
 
 import { clamp } from "./statistics";
 import { bestMeasuredCandidate } from "./result-record";
-import { clampSensitivity, roundSensitivity, sensitivityMultiplier } from "./mouse-math";
+import { clampSensitivity, MIN_SENS, roundSensitivity, sensitivityMultiplier } from "./mouse-math";
 import {
   computeOverallScore,
   computePenalties,
@@ -39,8 +42,12 @@ export const MAX_ROUNDS_QUICK = 3;
 export const POOL_SCORE_THRESHOLD = 0.92;
 /** 推荐区间最小半宽（绝对灵敏度值），防止零宽区间 */
 const MIN_RANGE_HALF_WIDTH = 0.006;
+/** 推荐区间最小宽度（绝对灵敏度值）：夹紧后区间不得窄于此值 */
+const MIN_RANGE_WIDTH = 0.002;
 /** 只有一个候选支撑推荐或高分区间分离时，置信度最多为 Medium。 */
 const LIMITED_CONFIDENCE_CAP = 55;
+/** Split-half 前后半段 Flick 分差超过该值（分）视为不稳定，置信度降级（B9） */
+const SPLIT_HALF_UNRELIABLE_DIFF = 20;
 /** 区间相对宽度低于该比例视为"过窄"，扣减置信度 */
 const NARROW_RANGE_RATIO = 0.01;
 const NARROW_RANGE_PENALTY = 20;
@@ -90,7 +97,6 @@ export class SensitivitySearch {
     base: number,
     dpi: number,
     mode: "quick" | "standard",
-    private readonly recommendationMethod: "contiguous" | "all-high" = "contiguous",
   ) {
     this.base = clampSensitivity(base);
     this.dpi = dpi;
@@ -134,10 +140,8 @@ export class SensitivitySearch {
       return null;
     }
 
-    const region = this.recommendationMethod === "contiguous"
-      ? highScoreRegion(ranked, qualifyingScores(ranked))
-      : null;
-    const separate = region?.separated ? region : null;
+    const region = highScoreRegion(ranked, qualifyingScores(ranked));
+    const separate = region.separated ? region : null;
     const center = this.weightedCenter(separate?.pool ?? ranked);
     // 收敛判定：中心几乎不再移动
     if (this.previousCenter !== null && Math.abs(center - this.previousCenter) < this.base * 0.01) {
@@ -222,6 +226,7 @@ export class SensitivitySearch {
         avgCorrections: (tests.flick.avgCorrections + tests.micro.avgCorrections) / 2,
         avgTimeToTarget: tests.flick.avgTimeToTarget,
         flickAccuracy: tests.flick.accuracy,
+        flickSplitHalfDifference: tests.flick.splitHalfDifference ?? null,
       },
     };
     // 置信度在全部候选完成后统一重算（见 recomputeConfidence），
@@ -269,8 +274,8 @@ export class SensitivitySearch {
       throw new Error("No completed candidates available for recommendation");
     }
     const qualified = qualifyingScores(sorted);
-    const region = this.recommendationMethod === "contiguous" ? highScoreRegion(sorted, qualified) : null;
-    const pool = region?.pool ?? qualified;
+    const region = highScoreRegion(sorted, qualified);
+    const pool = region.pool;
     const sensValues = pool.map((c) => c.sensitivity);
     const weights = pool.map((c) => c.overallScore ?? 0);
     const totalWeight = weights.reduce((s, w) => s + w, 0);
@@ -294,23 +299,51 @@ export class SensitivitySearch {
       rangeMax = roundSensitivity(Math.min(poolMax, recommended + halfWidth));
     }
     // 单点区间也不能延伸到已知低分的相邻灵敏度。
-    if (region?.lowerNeighbor) rangeMin = Math.max(rangeMin, roundSensitivity(region.lowerNeighbor.sensitivity + 0.001));
-    if (region?.upperNeighbor) rangeMax = Math.min(rangeMax, roundSensitivity(region.upperNeighbor.sensitivity - 0.001));
+    if (region.lowerNeighbor) rangeMin = Math.max(rangeMin, roundSensitivity(region.lowerNeighbor.sensitivity + 0.001));
+    if (region.upperNeighbor) rangeMax = Math.min(rangeMax, roundSensitivity(region.upperNeighbor.sensitivity - 0.001));
     // 钳制到合法灵敏度范围：越界的区间会被快照校验拒绝，导致结果无法写入历史
     rangeMin = roundSensitivity(clampSensitivity(rangeMin));
     rangeMax = roundSensitivity(clampSensitivity(rangeMax));
 
+    // B7：邻居夹紧（±0.001）在低灵敏度下会把区间挤成零宽——步长取整后
+    // 相邻候选只剩 0.001~0.002 间距，最小半宽保护也被绕过；同时保证
+    // rangeMin <= rangeMax。区间过窄（或倒置）时以推荐值为中心重建
+    // 最小宽度区间，只拓宽区间，不改推荐值本身。
+    // 宽度用 roundSensitivity 比较：0.052 - 0.05 的浮点结果略小于
+    // 0.002，直接比较会误判已满足最小宽度的区间。
+    if (rangeMin > rangeMax || roundSensitivity(rangeMax - rangeMin) < MIN_RANGE_WIDTH) {
+      const half = MIN_RANGE_WIDTH / 2;
+      rangeMin = roundSensitivity(clampSensitivity(recommended - half));
+      rangeMax = roundSensitivity(clampSensitivity(recommended + half));
+      // 贴近边界时中心区间会被夹紧截断，改为平移保证最小宽度。
+      if (roundSensitivity(rangeMax - rangeMin) < MIN_RANGE_WIDTH) {
+        if (rangeMin <= MIN_SENS) {
+          rangeMax = roundSensitivity(clampSensitivity(rangeMin + MIN_RANGE_WIDTH));
+        } else {
+          rangeMin = roundSensitivity(clampSensitivity(rangeMax - MIN_RANGE_WIDTH));
+        }
+      }
+    }
+
     // 置信度：区间越窄、top 差距越大、轮数越多 → 越高；
     // 候选池过小或区间过窄时降级，避免依据不足仍报"高置信"。
+    // 以下系数均为经验值、未经真实数据校准（B9）：
+    // - spread×380：相对区间宽度每 1% 扣约 3.8 分；
+    // - topGap<2 扣 25：最佳与次佳分差小于 2 分时认为胜负未分；
+    // - 每多一轮 +5；最终夹在 35~90 之间。
+    // B9 Split-half：最佳候选的 Flick 前后半段分差过大时，说明同一次
+    // 测试内表现不稳定，置信度同样降级到 Medium 上限。
     const spread = (rangeMax - rangeMin) / Math.max(0.01, recommended);
     const topGap = sorted.length > 1 ? (best.overallScore ?? 0) - (sorted[1].overallScore ?? 0) : 10;
     const basisPenalty = pool.length < 2 ? SINGLE_BASIS_PENALTY : 0;
     const narrowPenalty =
       (rangeMax - rangeMin) / Math.max(0.0001, recommended) < NARROW_RANGE_RATIO ? NARROW_RANGE_PENALTY : 0;
+    const splitHalfUnreliable =
+      (best.metrics?.flickSplitHalfDifference ?? 0) > SPLIT_HALF_UNRELIABLE_DIFF;
     let confidence =
       100 - spread * 380 - (topGap < 2 ? 25 : 0) - basisPenalty - narrowPenalty + this.currentRound * 5;
     confidence = clamp(Math.round(confidence), 35, 90);
-    if (pool.length < 2 || region?.separated) confidence = Math.min(confidence, LIMITED_CONFIDENCE_CAP);
+    if (pool.length < 2 || region.separated || splitHalfUnreliable) confidence = Math.min(confidence, LIMITED_CONFIDENCE_CAP);
 
     return {
       sensitivity: roundSensitivity(recommended),
@@ -322,8 +355,10 @@ export class SensitivitySearch {
       confidenceLabel: labelFor(confidence),
       basisCount: pool.length,
       basis: sensValues,
-      ...(region?.separated ? { hasSeparatedHighScores: true } : {}),
-      reason: region?.separated
+      ...(region.separated ? { hasSeparatedHighScores: true } : {}),
+      reason: splitHalfUnreliable
+        ? "最佳候选的甩枪前后半段分数相差较大，本次测试内表现不稳定，置信指标已下调。"
+        : region.separated
         ? "高分候选被低分实测点隔开。推荐依据最高分所在的一侧，置信指标已下调。"
         : `${pool.length} 个候选灵敏度参与加权（得分 ≥ 最佳×0.92），区间跨度 ${
           Math.round(((rangeMax - rangeMin) / recommended) * 100)

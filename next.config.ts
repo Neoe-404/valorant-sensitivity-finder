@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   experimental: {
     // 对桶文件（barrel）库做摇树，只打包实际用到的符号，减小首屏 JS。
-    optimizePackageImports: ["lucide-react", "framer-motion", "recharts"],
+    optimizePackageImports: ["lucide-react", "recharts"],
   },
   ...(isGitHubPages && {
     output: "export",
