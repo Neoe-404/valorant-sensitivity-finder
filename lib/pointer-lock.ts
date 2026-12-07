@@ -7,7 +7,11 @@ export function releaseOwnedLock(element: HTMLElement) {
 }
 
 /** 支持 Promise 和旧式事件 API；只有目标元素真的获得锁才成功。 */
-function attemptLock(element: HTMLElement, raw: boolean, signal?: AbortSignal): Promise<LockAttempt> {
+function attemptLock(
+  element: HTMLElement,
+  raw: boolean,
+  signal?: AbortSignal,
+): Promise<LockAttempt> {
   if (signal?.aborted || !element.isConnected) return Promise.resolve("abandoned");
   const doc = element.ownerDocument;
   return new Promise((resolve) => {
@@ -46,7 +50,10 @@ function attemptLock(element: HTMLElement, raw: boolean, signal?: AbortSignal): 
   });
 }
 
-export async function acquirePointerLock(element: HTMLElement, signal?: AbortSignal): Promise<PointerInputMode | null> {
+export async function acquirePointerLock(
+  element: HTMLElement,
+  signal?: AbortSignal,
+): Promise<PointerInputMode | null> {
   const raw = await attemptLock(element, true, signal);
   if (signal?.aborted || !element.isConnected) {
     releaseOwnedLock(element);
@@ -55,6 +62,17 @@ export async function acquirePointerLock(element: HTMLElement, signal?: AbortSig
   if (raw === "locked") return "raw";
   // 未知的超时状态可能还有原生请求在等待，不继续申请普通输入。
   if (raw === "abandoned") return null;
+  // 原生请求失败时，它的 pointerlockerror 事件可能晚于 promise 的拒绝
+  // 到达：如果立即发起普通输入请求，该事件会落到新请求的监听器上，被
+  // 误判为本次请求失败——而浏览器其实已经授予了锁，随后又被调用方释放。
+  // 让出一个宏任务，等迟到的错误事件先派发（此时旧请求的监听器已移除，
+  // 事件会被直接丢弃），再发起普通输入请求。用户手势的有效期约 5 秒，
+  // 0ms 的等待不会影响锁定。
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  if (signal?.aborted || !element.isConnected) {
+    releaseOwnedLock(element);
+    return null;
+  }
   const adjusted = await attemptLock(element, false, signal);
   if (signal?.aborted || !element.isConnected) {
     releaseOwnedLock(element);

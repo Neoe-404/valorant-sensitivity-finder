@@ -1,11 +1,21 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAim, type FrameData, type Scene } from "@/components/aim/AimArena";
 import { computeMicroScore } from "@/lib/scoring";
 import { clamp } from "@/lib/statistics";
 import { matchedSpawnPoint, type ScenePlan } from "@/lib/test-plan";
-import { MICRO_RADIUS, configFor, dist, mulberry32 } from "./shared";
+import {
+  MICRO_CORRECTION_REVERSAL_FACTOR,
+  MICRO_CORRECTION_SPEED_PX_PER_S,
+  MICRO_RADIUS,
+  MICRO_TRAIL_LIMIT,
+  configFor,
+  dist,
+  mulberry32,
+  shouldCountCorrection,
+  useTrail,
+} from "./shared";
 import { useActiveTest } from "@/hooks/useActiveTest";
 import type { MicroResult, MicroTargetRecord, TestMode } from "@/types";
 import type { SceneTarget } from "@/components/aim/Target";
@@ -13,7 +23,6 @@ import type { SceneTarget } from "@/components/aim/Target";
 interface MicroAdjustmentTestProps {
   mode: TestMode;
   plan?: ScenePlan;
-  holdSampling?: "events" | "time-weighted" | "frames";
   onComplete: (result: MicroResult) => void;
 }
 
@@ -35,17 +44,27 @@ function randomMicroPosition(f: FrameData, cursor: { x: number; y: number }, rng
  * Micro Adjustment Test：
  * 小目标出现在准星附近；需要“进入半径并稳定 hold 一小段时间”才算命中，
  * 用于检测微调精度与稳定性（而非大范围 Flick）。
+ * Hold 与修正一律按指针事件采样（Round 18：旧的逐帧采样与时间加权采样
+ * 随 v1–v7 进度的迁移而删除）。
  */
-export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "events" }: MicroAdjustmentTestProps) {
+export function MicroAdjustmentTest({ mode, onComplete, plan }: MicroAdjustmentTestProps) {
   const aim = useAim();
   const cfg = configFor(mode);
-  const timeWeighted = holdSampling !== "frames";
-  const sampleEvents = holdSampling === "events";
   const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
+  // 渲染期写 ref 会触发 react-hooks/refs；改为 effect 同步。回调只在
+  // rAF / 指针事件里读取 onCompleteRef.current，effect 一定先于它们执行。
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  });
+
+  // 随机种子只在挂载时生成一次：useState 懒初始化是 purity 规则接受的
+  // 位置，useRef 对象字面量里直接调 Math.random() 则不允许。
+  const [rng] = useState(() => mulberry32(plan?.seed ?? Math.floor(Math.random() * 1e9)));
+
+  const pushTrail = useTrail(MICRO_TRAIL_LIMIT);
 
   const s = useRef({
-    rng: mulberry32(plan?.seed ?? Math.floor(Math.random() * 1e9)),
+    rng,
     total: cfg.microTargets,
     holdMs: cfg.microHoldMs,
     target: null as SceneTarget | null,
@@ -57,7 +76,6 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
     // hold 状态
     holding: false,
     holdStart: 0,
-    holdCount: 0,
     holdErrSum: 0,
     holdMax: 0,
     completedAt: null as number | null,
@@ -67,7 +85,9 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
     prevY: 0,
     lastVx: 0,
     lastVy: 0,
-    lastSpd: 0,
+    /** 上一次修正采样的速度（px/s）与时间（ms），见 MICRO_CORRECTION_SPEED_PX_PER_S */
+    lastSpeedPxPerSec: 0,
+    lastCorrectionTime: 0,
   }).current;
 
   const spawnTarget = (f: FrameData) => {
@@ -77,7 +97,7 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
       targetRadius: MICRO_RADIUS, targetIndex: s.records.length, kind: "micro", plan,
     }) : randomMicroPosition(f, cur, s.rng);
     const id = s.idCounter++;
-    const now = timeWeighted ? f.now : performance.now();
+    const now = f.now;
     s.target = { id, ...position, r: MICRO_RADIUS, kind: "micro", born: now };
     s.rec = {
       targetId: id,
@@ -101,61 +121,35 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
     s.prevY = cur.y;
     s.lastVx = 0;
     s.lastVy = 0;
-    s.lastSpd = 0;
+    s.lastSpeedPxPerSec = 0;
+    s.lastCorrectionTime = 0;
   };
 
   const startHold = (time: number) => {
     s.holding = true;
     s.holdStart = time;
-    s.holdCount = 0;
     s.holdErrSum = 0;
     s.holdMax = 0;
   };
 
-  const sampleHoldByTime = (time: number, error: number): number | null => {
-    const previousInside = s.previousError <= MICRO_RADIUS;
-    const inside = error <= MICRO_RADIUS;
-    if (!previousInside && !inside) return null;
-
-    const dt = time - s.previousTime;
-    // 相邻两帧之间线性估计误差，并把区间裁到目标边缘和保持时限。
-    const boundaryTime = previousInside === inside
-      ? time
-      : s.previousTime + dt * (MICRO_RADIUS - s.previousError) / (error - s.previousError);
-    const start = previousInside ? s.previousTime : boundaryTime;
-    const startError = previousInside ? s.previousError : MICRO_RADIUS;
-    if (!s.holding) startHold(start);
-    const deadline = s.holdStart + s.holdMs;
-    const end = Math.min(inside ? time : boundaryTime, deadline);
-    if (end > start) {
-      const endError = s.previousError + (error - s.previousError) * (end - s.previousTime) / dt;
-      s.holdErrSum += (startError + endError) / 2 * (end - start);
-      s.holdMax = Math.max(s.holdMax, startError, endError);
-    }
-    return end >= deadline ? deadline : null;
-  };
-
-  const sampleHoldByFrame = (time: number, error: number): number | null => {
-    if (error > MICRO_RADIUS) return null;
-    if (!s.holding) startHold(time);
-    s.holdCount++;
-    s.holdErrSum += error;
-    s.holdMax = Math.max(s.holdMax, error);
-    return time - s.holdStart >= s.holdMs ? time : null;
-  };
-
-  const sampleCorrection = (x: number, y: number, rec: MicroTargetRecord, motionFraction = 1) => {
+  const sampleCorrection = (x: number, y: number, rec: MicroTargetRecord, nowMs: number, dtMs = 16.7, motionFraction = 1) => {
     const vx = (x - s.prevX) * motionFraction;
     const vy = (y - s.prevY) * motionFraction;
     const spd = Math.hypot(vx, vy);
-    if (spd > 1.2 && s.lastSpd > 1.2 && vx * s.lastVx + vy * s.lastVy < -spd * s.lastSpd * 0.3) {
+    // 速度按 px/s 计：位移除以实际经过的时间（部分帧按 motionFraction
+    // 折算），避免 144Hz 下同样速度被算成 60Hz 的 2.4 倍。
+    const effectiveDtMs = Math.max(dtMs * (motionFraction > 0 ? motionFraction : 1), 1);
+    const speedPxPerSec = spd / effectiveDtMs * 1000;
+    // 修正计数：明显反向（判定见 shared.ts shouldCountCorrection）
+    if (shouldCountCorrection(vx, vy, s.lastVx, s.lastVy, speedPxPerSec, s.lastSpeedPxPerSec, MICRO_CORRECTION_SPEED_PX_PER_S, MICRO_CORRECTION_REVERSAL_FACTOR)) {
       rec.corrections++;
     }
     s.prevX = x;
     s.prevY = y;
     s.lastVx = vx;
     s.lastVy = vy;
-    s.lastSpd = spd;
+    s.lastSpeedPxPerSec = speedPxPerSec;
+    s.lastCorrectionTime = nowMs;
   };
 
   const sampleEvent = (x: number, y: number, time: number): number | null => {
@@ -173,7 +167,7 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
     }
 
     const moved = x !== s.prevX || y !== s.prevY;
-    if (moved) sampleCorrection(x, y, s.rec);
+    if (moved) sampleCorrection(x, y, s.rec, at, s.lastCorrectionTime ? at - s.lastCorrectionTime : 16.7);
     const error = moved ? dist(x, y, s.target.x, s.target.y) : s.previousError;
     if (error <= s.target.r) {
       if (!s.holding) startHold(at);
@@ -187,22 +181,6 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
     return null;
   };
 
-  const sampleFrame = (f: FrameData, target: SceneTarget, rec: MicroTargetRecord): number | null => {
-    const d = dist(f.x, f.y, target.x, target.y);
-    const hitTime = timeWeighted ? sampleHoldByTime(f.now, d) : sampleHoldByFrame(f.now, d);
-    const motionFraction = hitTime !== null && hitTime < f.now
-      ? (hitTime - s.previousTime) / (f.now - s.previousTime)
-      : 1;
-    sampleCorrection(f.x, f.y, rec, motionFraction);
-    s.previousTime = f.now;
-    s.previousError = d;
-    if (hitTime === null && d > MICRO_RADIUS && s.holding) {
-      s.holding = false;
-      rec.corrections++;
-    }
-    return hitTime;
-  };
-
   const onFrame = (f: FrameData, scene: Scene) => {
     if (s.finished) return;
     s.elapsedMs += f.dt;
@@ -211,15 +189,14 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
       if (s.target) scene.targets = [s.target];
       return;
     }
-    const hitTime = sampleEvents ? sampleEvent(f.x, f.y, f.now) : sampleFrame(f, s.target, s.rec);
+    const hitTime = sampleEvent(f.x, f.y, f.now);
     if (hitTime !== null) {
       hit(hitTime, f.now, scene);
       scene.targets = [];
       return;
     }
     scene.targets = [s.target];
-    scene.trail.push({ x: f.x, y: f.y, t: f.now });
-    if (scene.trail.length > 40) scene.trail.splice(0, scene.trail.length - 40);
+    pushTrail(scene, f.x, f.y, f.now);
     scene.progress = {
       done: s.records.length,
       total: s.total,
@@ -232,7 +209,7 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
     rec.hitTime = hitTime;
     rec.holdStartTime = s.holdStart;
     rec.holdMs = hitTime - s.holdStart;
-    rec.avgHoldError = s.holdErrSum / (timeWeighted ? rec.holdMs : s.holdCount);
+    rec.avgHoldError = s.holdErrSum / rec.holdMs;
     rec.maxHoldError = s.holdMax;
     rec.completionTime = hitTime - rec.spawnTime;
     rec.corrections = Math.min(8, rec.corrections);
@@ -259,10 +236,10 @@ export function MicroAdjustmentTest({ mode, onComplete, plan, holdSampling = "ev
     s.rec = null;
     s.holding = false;
     s.completedAt = null;
-    if (aim.sceneRef.current) aim.sceneRef.current.targets = [];
+    aim.resetScene();
   };
 
-  useActiveTest({ onFrame, onPointerMove: sampleEvents ? sampleEvent : undefined, onReset });
+  useActiveTest({ onFrame, onPointerMove: sampleEvent, onReset });
 
   return null;
 }

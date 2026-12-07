@@ -125,9 +125,12 @@ export function useSensitivitySession(settings: PlayerSettings, initialRun: Test
   const finishCalibration = useCallback((cal: CalibrationResult | null) => {
     if (runRef.current || settledRef.current) return;
     // 保留已有草稿格式，用零点击表示没有校准样本。
-    const { avgMoveSpeed, avgClickDelay, hitRate, clicks } = cal ??
+    const { avgMoveSpeed, avgClickDelay, hitRate, clicks, moveSpeedBasis } = cal ??
       { avgMoveSpeed: 0, avgClickDelay: 0, hitRate: 0, clicks: 0 };
-    const run = new TestRun(makeId(), settings, { avgMoveSpeed, avgClickDelay, hitRate, clicks });
+    const run = new TestRun(makeId(), settings, {
+      avgMoveSpeed, avgClickDelay, hitRate, clicks,
+      ...(moveSpeedBasis ? { moveSpeedBasis } : {}),
+    });
     runRef.current = run;
     if (persistProgress(run)) setState(stateFor(run));
   }, [persistProgress, settings]);

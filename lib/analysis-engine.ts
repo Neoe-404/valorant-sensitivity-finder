@@ -16,6 +16,17 @@ export interface AnalysisInput {
 
 const OVERSHOOT_THRESHOLD = 0.3;
 const UNDERSHOOT_THRESHOLD = 0.3;
+/**
+ * 校准速度修正基准（纯移动速度定义，见 buildAimProfile）。
+ * 平均到达距离约 700px、纯移动约 300~450ms，典型纯移动速度约 1500~2300 px/s，
+ * 故中位取 1500 px/s、每 60 px/s 计 1 分，±15 对应 600~2400 px/s。
+ * 该中位是首原理估算，待真实用户分布数据积累后应再校准。
+ */
+const CALIBRATION_SPEED_PIVOT = 1500;
+const CALIBRATION_SPEED_PER_POINT = 60;
+/** 旧定义（点击延迟作分母）下的修正基准，仅用于回放 Round 5 之前的纪录 */
+const LEGACY_CALIBRATION_SPEED_PIVOT = 600;
+const LEGACY_CALIBRATION_SPEED_PER_POINT = 30;
 
 function recommendationDirection(base: number, recommended: number): AnalysisItem {
   const change = (recommended - base) / base;
@@ -64,15 +75,23 @@ export function buildAimProfile(input: AnalysisInput): AimProfile {
   const metrics = best.metrics;
 
   // 速度画像：来自真实平均到达时间（380ms 满分，每 6ms 扣 1 分），
-  // 并用校准期的鼠标移动速度作微调（基准越快，上限略低也更真实）。
+  // 并用校准期的纯鼠标移动速度作微调（手越快，画像速度略高）。
   let speed = 60;
   if (metrics && metrics.flickAccuracy > 0) {
     speed = clamp(100 - (metrics.avgTimeToTarget - 380) / 6, 0, 100);
   } else if (metrics) {
     speed = 0;
   }
+  // ±15 修正只在纯移动速度定义下用新基准：旧定义的分母含反应时间，同样手速
+  // 下数值系统性偏低（分母多了约 200~300ms 反应时间，典型值约为新定义的一
+  // 半到三分之二），沿用旧基准 600 会让几乎所有人顶满 +15、修正失去区分度，
+  // 故新基准取 1500 px/s、每 60 px/s 计 1 分。旧纪录（无 moveSpeedBasis）没
+  // 有逐目标首次移动时间，无法重算，沿用旧基准 600/30 回放，保持历史画像不变。
   if (calibration && calibration.clicks > 0 && calibration.avgMoveSpeed > 0 && metrics && metrics.flickAccuracy > 0) {
-    const bonus = clamp((calibration.avgMoveSpeed - 600) / 30, -15, 15);
+    const movementBasis = calibration.moveSpeedBasis === "movement";
+    const pivot = movementBasis ? CALIBRATION_SPEED_PIVOT : LEGACY_CALIBRATION_SPEED_PIVOT;
+    const perPoint = movementBasis ? CALIBRATION_SPEED_PER_POINT : LEGACY_CALIBRATION_SPEED_PER_POINT;
+    const bonus = clamp((calibration.avgMoveSpeed - pivot) / perPoint, -15, 15);
     speed = clamp(speed + bonus, 5, 100);
   }
 

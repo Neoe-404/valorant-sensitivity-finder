@@ -14,12 +14,16 @@ export function useActiveTest(api: ActiveTestApi): void {
   const apiRef = useRef(api);
   const acceptsClicks = api.onPointerDown !== undefined;
   const capturesPath = api.onPointerMove !== undefined;
-  apiRef.current = api;
+  // 渲染期写 ref 会触发 react-hooks/refs；改为 effect 同步。回调只在
+  // rAF / 指针事件里读取 apiRef.current，effect 一定先于它们执行。
+  useEffect(() => {
+    apiRef.current = api;
+  });
 
   useEffect(() => {
     registerActive({
       onFrame: (f, scene) => apiRef.current.onFrame(f, scene),
-      onPointerMove: capturesPath ? (x, y, time) => apiRef.current.onPointerMove?.(x, y, time) : undefined,
+      onPointerMove: capturesPath ? (x, y, time, rawDx, rawDy) => apiRef.current.onPointerMove?.(x, y, time, rawDx, rawDy) : undefined,
       onPointerDown: acceptsClicks ? (x, y, scene, time) => apiRef.current.onPointerDown?.(x, y, scene, time) : undefined,
       onReset: () => apiRef.current.onReset?.(),
     });
