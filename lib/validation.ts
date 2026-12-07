@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from "../types/settings";
-import type { CalibrationSummary, CandidateScore, HistoryRecord, PlayerSettings, RecordedTest, SessionSnapshot, TestProgress } from "../types";
+import type { ABArm, ABRoundResult, ABVerification, CalibrationSummary, CandidateScore, ConfidenceLabel, HistoryRecord, PlayerSettings, RecordedTest, SessionSnapshot, TestMode, TestProgress } from "../types";
 import { MAX_SENS, MIN_SENS } from "./mouse-math";
 
 type ObjectValue = Record<string, unknown>;
@@ -8,29 +8,75 @@ const object = (value: unknown): value is ObjectValue =>
 const number = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const between = (value: unknown, min: number, max: number): value is number =>
   number(value) && value >= min && value <= max;
-const sensitivity = (value: unknown) => between(value, MIN_SENS, MAX_SENS);
+const sensitivity = (value: unknown): value is number => between(value, MIN_SENS, MAX_SENS);
 const score = (value: unknown) => between(value, 0, 100);
-const mode = (value: unknown) => value === "quick" || value === "standard";
-const label = (value: unknown) => typeof value === "string" && ["Low", "Medium", "Medium-High", "High"].includes(value);
+const mode = (value: unknown): value is TestMode => value === "quick" || value === "standard";
+const label = (value: unknown): value is ConfidenceLabel =>
+  typeof value === "string" && ["Low", "Medium", "Medium-High", "High"].includes(value);
 const nonNegative = (value: unknown): value is number => number(value) && value >= 0;
 const fraction = (value: unknown) => between(value, 0, 1);
-const progressVersion = (value: unknown): value is TestProgress["version"] =>
+/**
+ * 存储里可接受的旧进度版本（1–9，见 TestProgress.version 的注释）。
+ * 读取时一律迁移到 10，见 parseTestProgress。
+ */
+const storedProgressVersion = (value: unknown): value is 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 =>
   value === 1 || value === 2 || value === 3 || value === 4 || value === 5 || value === 6 || value === 7 || value === 8 || value === 9 || value === 10;
+/** 校准速度分母定义：缺省为 Round 5 之前的旧定义（点击延迟作分母） */
+const validMoveSpeedBasis = (value: unknown) =>
+  value === undefined || value === "movement" || value === "click-delay";
 
 export function parsePlayerSettings(value: unknown): PlayerSettings | null {
   if (!object(value) || !between(value.dpi, 50, 20000) || !Number.isInteger(value.dpi) ||
       !sensitivity(value.baseSensitivity)) return null;
-  // 老版本缺少可选偏好时使用默认值，不信任类型断言或无效枚举。
+  // 屏幕尺寸缺省时沿用默认值（兼容旧存档）；一旦提供就必须合法。
+  // 非法值说明存档已损坏，整体拒绝而不是悄悄回退到 1920x1080 掩盖脏数据。
+  const screenWidth = value.screenWidth;
+  const screenHeight = value.screenHeight;
+  if ((screenWidth !== undefined && !between(screenWidth, 1, 30000)) ||
+      (screenHeight !== undefined && !between(screenHeight, 1, 30000))) return null;
+  // 老版本缺少可选偏好时使用默认值，不信任无效枚举。
   return {
     ...DEFAULT_SETTINGS,
     dpi: value.dpi,
-    baseSensitivity: value.baseSensitivity as number,
-    mode: mode(value.mode) ? value.mode as PlayerSettings["mode"] : DEFAULT_SETTINGS.mode,
-    screenWidth: between(value.screenWidth, 1, 30000) ? value.screenWidth : DEFAULT_SETTINGS.screenWidth,
-    screenHeight: between(value.screenHeight, 1, 30000) ? value.screenHeight : DEFAULT_SETTINGS.screenHeight,
+    baseSensitivity: value.baseSensitivity,
+    mode: mode(value.mode) ? value.mode : DEFAULT_SETTINGS.mode,
+    screenWidth: screenWidth ?? DEFAULT_SETTINGS.screenWidth,
+    screenHeight: screenHeight ?? DEFAULT_SETTINGS.screenHeight,
     crosshairColor: typeof value.crosshairColor === "string" && /^#[0-9a-f]{6}$/i.test(value.crosshairColor)
       ? value.crosshairColor : DEFAULT_SETTINGS.crosshairColor,
   };
+}
+
+export function isABVerification(value: unknown): value is ABVerification {
+  if (!object(value)) return false;
+  const v = value as Record<string, unknown>;
+  if (!number(v.completedAt) || v.completedAt < 0) return false;
+  if (!sensitivity(v.originalSensitivity) || !sensitivity(v.recommendedSensitivity)) return false;
+  // 交错顺序：4 个臂次，每侧恰好两次；只校验形状，不锁死具体次序。
+  if (!Array.isArray(v.armOrder) || v.armOrder.length !== 4 ||
+      !v.armOrder.every((arm: unknown): arm is ABArm => arm === "A" || arm === "B") ||
+      v.armOrder.filter((arm) => arm === "A").length !== 2) return false;
+  if (!Array.isArray(v.rounds) || v.rounds.length !== 2 ||
+      !v.rounds.every((round: unknown) => isABRoundResult(round))) return false;
+  if (v.verdict !== "try" && v.verdict !== "keep" && v.verdict !== "uncertain") return false;
+  if (!number(v.meanOverallDiff) || Math.abs(v.meanOverallDiff) > 100) return false;
+  const diffs = v.itemDiffs;
+  if (!object(diffs) || !["flick", "tracking", "micro", "overall"].every(
+    (key) => number(diffs[key]) && Math.abs(diffs[key] as number) <= 100)) return false;
+  return typeof v.summary === "string" && v.summary.length > 0;
+}
+
+function isABRoundResult(value: unknown): value is ABRoundResult {
+  if (!object(value)) return false;
+  const r = value as Record<string, unknown>;
+  if (r.round !== 1 && r.round !== 2) return false;
+  if (r.firstArm !== "A" && r.firstArm !== "B") return false;
+  if (!isABArmScores(r.a) || !isABArmScores(r.b)) return false;
+  return number(r.overallDiff) && Math.abs(r.overallDiff) <= 100;
+}
+
+function isABArmScores(value: unknown): boolean {
+  return object(value) && ["flick", "tracking", "micro", "overall"].every((key) => score(value[key]));
 }
 
 export function isSessionSnapshot(value: unknown): value is SessionSnapshot {
@@ -39,8 +85,12 @@ export function isSessionSnapshot(value: unknown): value is SessionSnapshot {
       !between(value.settings.dpi, 50, 20000) || !sensitivity(value.settings.baseSensitivity) ||
       !mode(value.settings.mode)) return false;
   const rec = value.recommendation;
-  if (!object(rec) || !sensitivity(rec.sensitivity) || !sensitivity(rec.rangeMin) || !sensitivity(rec.rangeMax) ||
-      (rec.rangeMin as number) > (rec.sensitivity as number) || (rec.rangeMax as number) < (rec.sensitivity as number) ||
+  if (!object(rec)) return false;
+  const recSensitivity = rec.sensitivity;
+  const recRangeMin = rec.rangeMin;
+  const recRangeMax = rec.rangeMax;
+  if (!sensitivity(recSensitivity) || !sensitivity(recRangeMin) || !sensitivity(recRangeMax) ||
+      recRangeMin > recSensitivity || recRangeMax < recSensitivity ||
       !between(rec.dpi, 50, 20000) || !number(rec.eDpi) || !score(rec.confidence) || !label(rec.confidenceLabel) ||
       !number(rec.basisCount) || !Array.isArray(rec.basis) || !rec.basis.every(sensitivity) || typeof rec.reason !== "string" ||
       (rec.hasSeparatedHighScores !== undefined && typeof rec.hasSeparatedHighScores !== "boolean")) return false;
@@ -53,8 +103,11 @@ export function isSessionSnapshot(value: unknown): value is SessionSnapshot {
       sensitivity(item.sensitivity) && number(item.multiplier) && between(item.round, 1, 4) &&
       typeof item.finished === "boolean" && ["flickScore", "trackingScore", "microScore", "overallScore", "consistencyScore"].every((key) => item[key] === null || score(item[key])))) return false;
   const cal = value.calibration;
-  return cal === null || (object(cal) &&
-    ["avgMoveSpeed", "avgClickDelay", "clicks"].every((key) => number(cal[key]) && (cal[key] as number) >= 0) && between(cal.hitRate, 0, 1));
+  const calValid = cal === null || (object(cal) &&
+    ["avgMoveSpeed", "avgClickDelay", "clicks"].every((key) => nonNegative(cal[key])) && between(cal.hitRate, 0, 1) &&
+    validMoveSpeedBasis(cal.moveSpeedBasis));
+  // 盲测结果是可选字段：旧快照没有它仍合法；有则必须完整合法。
+  return calValid && (value.abVerification === undefined || isABVerification(value.abVerification));
 }
 
 export function isHistoryRecord(value: unknown): value is HistoryRecord {
@@ -69,7 +122,9 @@ export function isHistoryRecord(value: unknown): value is HistoryRecord {
 function validCandidateMetrics(metrics: unknown): boolean {
   return metrics === null || (object(metrics) &&
     [metrics.overshootRate, metrics.undershootRate, metrics.missRate, metrics.flickAccuracy].every(fraction) &&
-    nonNegative(metrics.avgCorrections) && nonNegative(metrics.avgTimeToTarget));
+    nonNegative(metrics.avgCorrections) && nonNegative(metrics.avgTimeToTarget) &&
+    (metrics.flickSplitHalfDifference === undefined || metrics.flickSplitHalfDifference === null ||
+      (typeof metrics.flickSplitHalfDifference === "number" && metrics.flickSplitHalfDifference >= 0 && metrics.flickSplitHalfDifference <= 100)));
 }
 
 export function isBackupRecord(value: unknown): value is HistoryRecord {
@@ -109,7 +164,8 @@ export function parseResultExport(json: string): SessionSnapshot | null {
 
 function isCalibrationSummary(value: unknown): value is CalibrationSummary {
   return object(value) && nonNegative(value.avgMoveSpeed) && nonNegative(value.avgClickDelay) &&
-    nonNegative(value.clicks) && Number.isInteger(value.clicks) && fraction(value.hitRate);
+    nonNegative(value.clicks) && Number.isInteger(value.clicks) && fraction(value.hitRate) &&
+    validMoveSpeedBasis(value.moveSpeedBasis);
 }
 
 function isRecordedTest(value: unknown): value is RecordedTest {
@@ -125,12 +181,24 @@ function isRecordedTest(value: unknown): value is RecordedTest {
 }
 
 export function parseTestProgress(value: unknown): TestProgress | null {
-  if (!object(value) || !progressVersion(value.version) || typeof value.id !== "string" || !value.id ||
+  if (!object(value) || !storedProgressVersion(value.version) || typeof value.id !== "string" || !value.id ||
       !object(value.settings) || !mode(value.settings.mode) || !isCalibrationSummary(value.calibration) ||
       !Array.isArray(value.tests) || !value.tests.every(isRecordedTest)) return null;
   const settings = parsePlayerSettings(value.settings);
   if (!settings) return null;
-  return { version: value.version, id: value.id, settings, calibration: value.calibration, tests: value.tests };
+  /**
+   * Round 18 版本兼容日落：存储的旧进度（v1–v9）在这里迁移到 v10 语义。
+   * - 已记录的单项分数（tests 里的 measurement）原样保留：恢复后重放的是
+   *   已算好的分数，不按旧规则重算，所以旧成绩与 v10 下算出的分一致。
+   * - 续测与推荐改按 v10 规则：甩枪全尝试计分、跟枪按时间计分且覆盖率按
+   *   事件采样、微调按事件采样、连续区域推荐、场景计划、固定测试坐标。
+   *   旧规则的唯一可见差异是推荐：例如 v5 的 all-high 推荐会跨过低分点
+   *   平均两侧高分，迁移后按连续区域只取最高分一侧（见
+   *   tests/version-migration.test.ts 的 split-high-scores 用例）。
+   * 返回的 version 恒为 10，调用方按此写入存储即完成存储重写
+   * （saveTestProgress 总是写 parseTestProgress 的返回值）。
+   */
+  return { version: 10, id: value.id, settings, calibration: value.calibration, tests: value.tests };
 }
 
 /**

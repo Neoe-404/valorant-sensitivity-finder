@@ -1,0 +1,41 @@
+# Dependabot: weekly dependency updates for npm.
+# PRs target the default branch (main). This repo ships a static export to
+# GitHub Pages, so every dependency PR must pass the same checks as any
+# other change before merging: `npm run check` + `npm run build` (+
+# `npm run bundle-size` after the build). Major-version bumps of Next.js,
+# React or Recharts get a manual smoke check of /test (pointer lock,
+# pause/resume) before merging — automated tests do not cover the live
+# pointer-lock flow.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 5
+    # Group small, low-risk patch updates so the weekly queue stays reviewable.
+    groups:
+      dev-patches:
+        patterns:
+          - "@types/*"
+          - "eslint*"
+          - "prettier"
+          - "typescript"
+          - "vitest"
+        update-types:
+          - patch
+    # Ignore major bumps of the framework itself: those are deliberate,
+    # scheduled upgrades, not drive-by PRs.
+    ignore:
+      - dependency-name: next
+        update-types:
+          - version-update:semver-major
+      - dependency-name: react
+        update-types:
+          - version-update:semver-major
+      - dependency-name: react-dom
+        update-types:
+          - version-update:semver-major

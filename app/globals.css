@@ -1,26 +1,32 @@
 @import "tailwindcss";
 
 @theme {
-  --color-void: #0b0f14;
-  --color-panel: #10151c;
-  --color-panel-2: #161c25;
-  --color-line: #232b36;
-  --color-accent: #f43f4e;
+  /* Valorant identity: dark navy #0F1923, bone #ECE8E1, red #FF4655 */
+  --color-void: #0f1923;
+  --color-panel: #1a242e;
+  --color-panel-2: #212d39;
+  --color-line: #2a3641;
+  --color-accent: #ff4655;
   --color-accent-2: #ff6b73;
+  --color-accent-deep: #d62836;
   --color-good: #52f485;
   --color-warn: #f5b942;
-  --color-fg: #eef2f6;
-  --color-dim: #8b95a3;
+  --color-fg: #ece8e1;
+  --color-dim: #9aa6b1;
 
-  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue",
-    Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Courier New",
+  --font-sans:
+    var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-display: var(--font-oswald), "Oswald", "Arial Narrow", Impact, ui-sans-serif, sans-serif;
+  --font-mono:
+    var(--font-jetbrains-mono), ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Courier New",
     monospace;
 }
 
 @layer base {
   html {
     color-scheme: dark;
+    scroll-behavior: smooth;
   }
   body {
     @apply bg-void text-fg font-sans antialiased;
@@ -28,29 +34,72 @@
   ::selection {
     @apply bg-accent/40 text-white;
   }
+  /* Visible keyboard focus on everything interactive — never outline:none
+     without a replacement. */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  /* Valorant-style angled corner cut, used on hero panels only. */
+  .clip-slant {
+    clip-path: polygon(
+      0 0,
+      calc(100% - 18px) 0,
+      100% 18px,
+      100% 100%,
+      18px 100%,
+      0 calc(100% - 18px)
+    );
+  }
 }
 
 @layer components {
   .panel {
-    @apply rounded-xl border border-line bg-panel;
+    @apply rounded-[2px] border border-line bg-panel;
+  }
+  /* Featured panel: 2px red gradient stripe along the top edge. */
+  .panel-featured {
+    @apply relative overflow-hidden rounded-[2px] border border-line bg-panel;
+  }
+  .panel-featured::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--color-accent), var(--color-accent-2), transparent);
+    pointer-events: none;
+  }
+  .eyebrow {
+    @apply text-xs font-bold uppercase tracking-[0.18em] text-dim;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-white transition hover:bg-accent-2 disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-2 rounded-[2px] bg-accent px-5 py-3 text-sm font-bold uppercase tracking-[0.08em] text-white transition duration-150 hover:bg-accent-2 active:scale-[0.98] active:bg-accent-deep disabled:cursor-not-allowed disabled:opacity-40;
   }
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-line px-5 py-3 text-sm font-medium text-fg transition hover:border-accent hover:text-accent;
+    @apply inline-flex items-center justify-center gap-2 rounded-[2px] border border-fg/30 px-5 py-3 text-sm font-bold uppercase tracking-[0.08em] text-fg transition duration-150 hover:border-fg hover:bg-fg hover:text-void disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  /* Hero CTA only: Valorant knife-edge skew, label counter-skewed. */
+  .btn-skew {
+    transform: skewX(-6deg);
+  }
+  .btn-skew > * {
+    transform: skewX(6deg);
   }
   .input {
-    @apply w-full rounded-lg border border-line bg-panel-2 px-3.5 py-2.5 text-sm text-fg transition outline-none placeholder:text-dim/60 focus:border-accent;
+    @apply w-full rounded-[2px] border border-line bg-panel-2 px-3.5 py-2.5 text-sm text-fg transition outline-none placeholder:text-dim/60 focus:border-accent focus:ring-2 focus:ring-accent/40;
   }
   .label {
-    @apply mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-dim;
+    @apply mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-dim;
   }
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-panel-2 px-3 py-1 text-xs text-dim;
+    @apply inline-flex items-center gap-1.5 rounded-[2px] border border-line bg-panel-2 px-3 py-1 text-xs text-dim;
   }
   .glass {
-    @apply rounded-lg border border-line/70 bg-void/70 backdrop-blur-md;
+    @apply rounded-[2px] border border-line/70 bg-void/85 backdrop-blur-md;
+  }
+  kbd {
+    @apply rounded-[2px] border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[11px] text-fg;
   }
 
   /* ===== 入场动画（替代 framer-motion，移出首屏依赖） ===== */
@@ -85,8 +134,17 @@
 
 /* 尊重系统的「减少动态效果」偏好：直接呈现终态 */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .reveal {
     opacity: 1 !important;
     animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

@@ -22,6 +22,7 @@ vi.mock("react", () => ({
 
 import { useSensitivitySession } from "../hooks/useSensitivitySession";
 import { DEFAULT_SETTINGS } from "../types";
+import { parseTestProgress } from "../lib/validation";
 import { clearHistory, clearLastSession, getSessionForResults, importResult, loadHistory, loadTestProgress } from "../lib/storage";
 import { computeFlickScore, computeMicroScore, computeTrackingScore } from "../lib/scoring";
 import { TestRun } from "../lib/test-run";
@@ -211,31 +212,35 @@ describe("session flow and result handoff", () => {
     expect(TestRun.restore({ ...progress, tests: [{ ...progress.tests[0], sensitivity: 0.42 }] })).toBeNull();
   });
 
-  it.each([1, 2, 3, 4, 5] as const)("retains the rules of version %s after restoring an older run", (version) => {
+  it.each([1, 2, 3, 4, 5] as const)("migrates version %s progress to v10 on restore", (version) => {
     SessionHarness().finishCalibration(calibration);
     SessionHarness().recordTestResult(samples(true)[0]);
     const progress = loadTestProgress()!;
-    const restored = TestRun.restore({ ...progress, version });
-    expect(restored?.progress.version).toBe(version);
+    // 模拟 localStorage 里存的旧版本：读取时（parseTestProgress）迁移到 v10。
+    const restored = TestRun.restore(parseTestProgress({ ...progress, version })!);
+    expect(restored?.progress.version).toBe(10);
     expect(restored?.position?.testIndex).toBe(1);
-    expect(Boolean(restored?.position?.plan)).toBe(version >= 3);
+    expect(restored?.position?.plan).toBeDefined();
   });
 
-  it.each([
-    { version: 5, next: [0.308, 0.392], recommendation: 0.35 },
-    { version: 6, next: [0.246, 0.314], recommendation: 0.28 },
-  ] as const)("replays high scores on either side of a weak candidate using version $version", ({ version, next, recommendation }) => {
-    const run = new TestRun("split-high-scores", settings, calibration, version);
-    const measured = samples(true);
-    for (let index = 0; index < 9; index++) {
-      const position = run.position!;
-      const score = position.currentSensitivity === 0.35 ? 30 : 95;
-      expect(run.recordResult({ ...measured[position.testIndex], score })).toBe(true);
-    }
-    const restored = TestRun.restore(run.progress)!;
-    expect(restored.position?.roundCandidates).toEqual(next);
-    expect(restored.search.recommend().sensitivity).toBe(recommendation);
-  });
+  it.each([5, 6] as const)(
+    "replays high scores on either side of a weak candidate after migrating version %s to v10",
+    (version) => {
+      const run = new TestRun("split-high-scores", settings, calibration);
+      const measured = samples(true);
+      for (let index = 0; index < 9; index++) {
+        const position = run.position!;
+        const score = position.currentSensitivity === 0.35 ? 30 : 95;
+        expect(run.recordResult({ ...measured[position.testIndex], score })).toBe(true);
+      }
+      // 旧进度按 v10 语义续测：高分被低分点隔开时只取最高分一侧（连续区域），
+      // 不再跨过低分点平均两侧——旧 v5 的 all-high 行为是下一轮 [0.308, 0.392]、
+      // 推荐 0.35，迁移后与 v6/v10 一致。
+      const restored = TestRun.restore(parseTestProgress({ ...run.progress, version })!)!;
+      expect(restored.position?.roundCandidates).toEqual([0.246, 0.314]);
+      expect(restored.search.recommend().sensitivity).toBe(0.28);
+    },
+  );
 
   it("reuses the session's plan through rendering, retries and a reload", () => {
     SessionHarness().finishCalibration(calibration);

@@ -1,10 +1,22 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useAim, type FrameData, type Scene } from "@/components/aim/AimArena";
-import { computeFlickScore, type FlickScoringMethod } from "@/lib/scoring";
+import { computeFlickScore } from "@/lib/scoring";
 import { matchedSpawnPoint, type ScenePlan } from "@/lib/test-plan";
-import { FLICK_RADIUS, configFor, dist, randomSpawnPoint } from "./shared";
+import {
+  FLICK_CORRECTION_REVERSAL_FACTOR,
+  FLICK_CORRECTION_SPEED_PX_PER_S,
+  FLICK_RADIUS,
+  REACTION_RAW_COUNT_THRESHOLD,
+  REACTION_VIRTUAL_PX_THRESHOLD,
+  TRAIL_LIMIT,
+  configFor,
+  dist,
+  randomSpawnPoint,
+  shouldCountCorrection,
+  useTrail,
+} from "./shared";
 import { useActiveTest } from "@/hooks/useActiveTest";
 import type { FlickResult, FlickTargetRecord, TestMode } from "@/types";
 import type { SceneTarget } from "@/components/aim/Target";
@@ -12,8 +24,6 @@ import type { SceneTarget } from "@/components/aim/Target";
 interface FlickTestProps {
   mode: TestMode;
   plan?: ScenePlan;
-  scoringMethod?: FlickScoringMethod;
-  movementSampling?: "events" | "frames";
   onComplete: (result: FlickResult) => void;
 }
 
@@ -34,7 +44,10 @@ interface FlickState {
   lastPathDistance: number;
   lastVx: number;
   lastVy: number;
-  lastSpd: number;
+  /** 上一帧移动速度（px/s，见 FLICK_CORRECTION_SPEED_PX_PER_S） */
+  lastSpeedPxPerSec: number;
+  /** 本目标累计原始鼠标增量（counts，见 REACTION_RAW_COUNT_THRESHOLD） */
+  rawMoveDistance: number;
   stallStart: number;
   entered: boolean;
   lastTargetPos: { x: number; y: number } | null;
@@ -43,12 +56,21 @@ interface FlickState {
 /**
  * Flick Test：20 个随机目标，记录每个目标的
  * 起点/命中点/路径/总距离/理想距离/反应/修正/过冲/欠冲。
+ * 反应与修正阈值见 shared.ts（REACTION_* / FLICK_CORRECTION_*）。
+ * 移动一律按指针事件采样（Round 18：旧的逐帧采样随 v1–v6 进度迁移删除），
+ * 计分一律按全尝试（未命中计入成绩）。
  */
-export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampling = "events" }: FlickTestProps) {
+export function FlickTest({ mode, onComplete, plan }: FlickTestProps) {
   const aim = useAim();
   const cfg = configFor(mode);
   const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
+  // 渲染期写 ref 会触发 react-hooks/refs；改为 effect 同步。回调只在
+  // rAF / 指针事件里读取 onCompleteRef.current，effect 一定先于它们执行。
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  });
+
+  const pushTrail = useTrail(TRAIL_LIMIT);
 
   const s = useRef<FlickState>({
     rng: Math.random,
@@ -66,7 +88,8 @@ export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampl
     lastPathDistance: 0,
     lastVx: 0,
     lastVy: 0,
-    lastSpd: 0,
+    lastSpeedPxPerSec: 0,
+    rawMoveDistance: 0,
     stallStart: 0,
     entered: false,
     lastTargetPos: null,
@@ -121,20 +144,29 @@ export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampl
     s.lastPathDistance = 0;
     s.lastVx = 0;
     s.lastVy = 0;
-    s.lastSpd = 0;
+    s.lastSpeedPxPerSec = 0;
+    s.rawMoveDistance = 0;
     s.stallStart = 0;
     s.entered = false;
     s.lastTargetPos = { x: pos.x, y: pos.y };
     scene.targets = [target];
   };
 
-  const recordPath = (x: number, y: number, now: number, target: SceneTarget, rec: FlickTargetRecord) => {
+  const recordPath = (x: number, y: number, now: number, target: SceneTarget, rec: FlickTargetRecord, raw?: { dx: number; dy: number }) => {
     rec.totalMouseDistance += dist(x, y, s.pathX, s.pathY);
     rec.pathSampleCount++;
 
-    // 反应时间：累计位移超过 12px 视为“开始移动”
-    if (!rec.firstMoveTime && rec.totalMouseDistance > 12) {
-      rec.firstMoveTime = Math.max(now, rec.spawnTime);
+    // 反应时间：累计原始鼠标增量超过阈值视为“开始移动”，与虚拟倍率无关；
+    // 未提供原始增量时回退到旧的虚拟位移阈值（见 REACTION_RAW_COUNT_THRESHOLD）。
+    if (!rec.firstMoveTime) {
+      if (raw) {
+        s.rawMoveDistance += Math.hypot(raw.dx, raw.dy);
+        if (s.rawMoveDistance > REACTION_RAW_COUNT_THRESHOLD) {
+          rec.firstMoveTime = Math.max(now, rec.spawnTime);
+        }
+      } else if (rec.totalMouseDistance > REACTION_VIRTUAL_PX_THRESHOLD) {
+        rec.firstMoveTime = Math.max(now, rec.spawnTime);
+      }
     }
 
     // 过冲可以发生在两次绘制之间，逐个检查已经采集的位置。
@@ -148,22 +180,31 @@ export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampl
     s.pathY = y;
   };
 
-  const onPointerMove = (x: number, y: number, time: number) => {
-    if (s.target && s.rec && (x !== s.pathX || y !== s.pathY)) recordPath(x, y, time, s.target, s.rec);
+  const onPointerMove = (x: number, y: number, time: number, rawDx?: number, rawDy?: number) => {
+    if (s.target && s.rec && (x !== s.pathX || y !== s.pathY)) {
+      recordPath(x, y, time, s.target, s.rec,
+        rawDx !== undefined && rawDy !== undefined ? { dx: rawDx, dy: rawDy } : undefined);
+    }
   };
 
-  const sampleFrame = (x: number, y: number, now: number, target: SceneTarget, rec: FlickTargetRecord) => {
-    if (movementSampling === "frames" || x !== s.pathX || y !== s.pathY) {
-      recordPath(x, y, now, target, rec);
+  const sampleFrame = (x: number, y: number, now: number, target: SceneTarget, rec: FlickTargetRecord, dtMs = 16.7, raw?: { dx: number; dy: number }) => {
+    // 位置守卫同时是原始增量的去重：事件路径已把本帧样本的位移记进
+    // recordPath（并更新了 pathX/pathY），帧聚合 raw 是同一批增量，
+    // 位置未变时跳过，避免同一批增量被算两次（见 shared.ts Step 3）。
+    if (x !== s.pathX || y !== s.pathY) {
+      recordPath(x, y, now, target, rec, raw);
     }
     const vx = x - s.prevX;
     const vy = y - s.prevY;
     const spd = Math.hypot(vx, vy);
-    const movement = movementSampling === "events" ? rec.totalMouseDistance - s.lastPathDistance : spd;
+    // 速度按 px/s 计：spd 是每帧位移，除以帧间隔换算，避免 144Hz 下
+    // 同样速度被算成 60Hz 的 2.4 倍。方向判定用的点积与帧率无关，仍用每帧向量。
+    const speedPxPerSec = spd / Math.max(dtMs, 1) * 1000;
+    const movement = rec.totalMouseDistance - s.lastPathDistance;
     s.lastPathDistance = rec.totalMouseDistance;
 
-    // 修正计数：明显反向
-    if (spd > 5 && s.lastSpd > 5 && vx * s.lastVx + vy * s.lastVy < -spd * s.lastSpd * 0.4) {
+    // 修正计数：明显反向（判定见 shared.ts shouldCountCorrection）
+    if (shouldCountCorrection(vx, vy, s.lastVx, s.lastVy, speedPxPerSec, s.lastSpeedPxPerSec, FLICK_CORRECTION_SPEED_PX_PER_S, FLICK_CORRECTION_REVERSAL_FACTOR)) {
       rec.correctionCount++;
     }
 
@@ -184,7 +225,7 @@ export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampl
     s.prevY = y;
     s.lastVx = vx;
     s.lastVy = vy;
-    s.lastSpd = spd;
+    s.lastSpeedPxPerSec = speedPxPerSec;
   };
 
   const onFrame = (f: FrameData, scene: Scene) => {
@@ -194,10 +235,10 @@ export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampl
       spawnTarget(f, scene);
       return;
     }
-    sampleFrame(f.x, f.y, f.now, s.target, s.rec);
+    sampleFrame(f.x, f.y, f.now, s.target, s.rec, f.dt,
+      f.rawDx !== undefined && f.rawDy !== undefined ? { dx: f.rawDx, dy: f.rawDy } : undefined);
 
-    scene.trail.push({ x: f.x, y: f.y, t: f.now });
-    if (scene.trail.length > 100) scene.trail.splice(0, scene.trail.length - 100);
+    pushTrail(scene, f.x, f.y, f.now);
     scene.progress = {
       done: s.records.length,
       total: s.total,
@@ -209,7 +250,7 @@ export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampl
     const rec = s.rec;
     if (s.finished || !rec || !s.target) return;
     const feedbackAt = performance.now();
-    const now = movementSampling === "events" ? Math.max(time ?? feedbackAt, rec.firstMoveTime, rec.spawnTime) : feedbackAt;
+    const now = Math.max(time ?? feedbackAt, rec.firstMoveTime, rec.spawnTime);
     if (x !== s.prevX || y !== s.prevY || x !== s.pathX || y !== s.pathY) sampleFrame(x, y, now, s.target, rec);
     rec.hit = dist(x, y, s.target.x, s.target.y) <= s.target.r;
     rec.hitTime = now;
@@ -232,7 +273,6 @@ export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampl
         records: s.records,
         targetRadius: FLICK_RADIUS,
         durationMs: s.elapsedMs,
-        method: scoringMethod,
       });
       onCompleteRef.current(result);
     }
@@ -243,10 +283,10 @@ export function FlickTest({ mode, onComplete, plan, scoringMethod, movementSampl
     s.target = null;
     s.rec = null;
     s.stallStart = 0;
-    if (aim.sceneRef.current) aim.sceneRef.current.targets = [];
+    aim.resetScene();
   };
 
-  useActiveTest({ onFrame, onPointerMove: movementSampling === "events" ? onPointerMove : undefined, onPointerDown, onReset });
+  useActiveTest({ onFrame, onPointerMove, onPointerDown, onReset });
 
   return null;
 }

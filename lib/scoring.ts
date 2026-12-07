@@ -4,7 +4,28 @@
  * 设计原则：
  * 1. 所有输入都是真实记录（路径、时间、误差），不是随机数。
  * 2. 每个测试的原始指标都有清晰对应的分数段，注释说明阈值含义。
- * 3. 综合分 = Flick 30% + Tracking 30% + Micro 25% + Consistency 15% - Penalties。
+ * 3. 综合分 = Flick 33.53% + Tracking 33.53% + Micro 27.94% + Consistency 5% - Penalties。
+ *    （Round 7：一致性权重由 15% 降至 5%，释放的 10% 按原三项权重
+ *    30/30/25 成比例分配：Flick/Tracking 各 +3.53%，Micro +2.94%。）
+ *    一致性是三项测试分数的标准差换算：专精型玩家（甩枪强、跟枪弱）
+ *    在此项天然吃亏，15% 权重会把真正合适的灵敏度排低；5% 只保留
+ *    轻微的“均衡”倾向，不再主导排名。
+ *    未来想法（B8-b，未做）：把一致性改为“每项相对自身历史基线的
+ *    偏差”而非跨项标准差。但 computeOverallScore 只收到三项当次分数，
+ *    没有逐项历史数据；要接历史需改动存储/引擎签名，属大重构，
+ *    故本轮只做权重调整（B8-a）。
+ *
+ * 惩罚归属（单次扣罚，见 B4）：
+ * - 分项（Flick / Micro）只做归一化：不扣过冲、欠冲、未命中、修正。
+ *   过冲/欠冲/未命中/修正只在综合层由 computePenalties() 扣一次。
+ *   此前同一失误最多被扣三遍（Flick 内、Micro 内、综合层各一次）。
+ * - Flick 的命中率只计一次：速度/反应/效率/一致性是“命中样本的条件分
+ *   × 命中率”（未命中在这些分项中贡献为 0），因此不再另加 accuracy
+ *   28% 一项。
+ *   （Round 18：旧的 hits-only 规则——条件分不乘命中率、另加 accuracy
+ *   28%——已随 v1–v5 进度的迁移而删除；旧进度按 v10 语义续测，见
+ *   lib/validation.ts 的迁移注释。）
+ * - Micro 没有 miss 概念，修正只在综合层按 (Flick+Micro)/2 的均值扣一次。
  *
  * 阈值基线（针对 Flick 目标半径 ~36px、Tracking 半径 ~26px、Micro 半径 ~8px 调校）：
  * - 平均到达时间 380ms 视为优秀，每慢 6ms 扣 1 分；
@@ -20,7 +41,7 @@ import {
   cv,
   consistencyAcross,
 } from "./statistics";
-import { trackingMetrics, type TrackingScoringMethod } from "./tracking-metrics";
+import { trackingMetrics } from "./tracking-metrics";
 import type {
   FlickResult,
   FlickTargetRecord,
@@ -37,13 +58,10 @@ const MICRO_STABILITY_CV_ZERO = 0.6;
 
 /* ================= Flick ================= */
 
-export type FlickScoringMethod = "all-attempts" | "hits-only";
-
 export interface FlickScoringInput {
   records: FlickTargetRecord[];
   targetRadius: number;
   durationMs: number;
-  method?: FlickScoringMethod;
 }
 
 export function computeFlickScore(input: FlickScoringInput): FlickResult {
@@ -68,9 +86,9 @@ export function computeFlickScore(input: FlickScoringInput): FlickResult {
   const avgCorr = mean(corrections);
 
   // 命中样本才能提供速度、反应和路径数据。未命中的尝试在这些分项中贡献为零。
-  const legacy = input.method === "hits-only";
-  const hitWeight = legacy ? 1 : accuracy;
-  const hasConsistencySample = hits.length >= (legacy ? 1 : 2);
+  // 命中率只计一次：条件分乘命中率（hitWeight），不再另加 accuracy 一项。
+  const hitWeight = accuracy;
+  const hasConsistencySample = hits.length >= 2;
 
   // --- 分项分 ---
   const accuracyScore = accuracy * 100;
@@ -85,18 +103,18 @@ export function computeFlickScore(input: FlickScoringInput): FlickResult {
     ? clamp(100 * (1 - timeCv / FLICK_CONSISTENCY_CV_ZERO), 0, 100) * hitWeight
     : 0;
 
-  // --- 汇总 + 惩罚 ---
+  // --- 汇总（不扣罚，见文件头“惩罚归属”）---
+  // 命中率只计一次——条件分已乘命中率（hitWeight），因此不再另加
+  // accuracy 一项；其余四项权重归一化到 1（除以 0.72）。
   const raw =
-    accuracyScore * 0.28 +
-    speedScore * 0.22 +
-    reactionScore * 0.12 +
-    efficiencyScore * 0.18 +
-    consistency * 0.2;
-  const penalty =
-    overshootRate * 16 + undershootRate * 12 + clamp(avgCorr - 1.2, 0, 10) * 4;
-  const score = clamp(raw - penalty, 0, 100);
+    (speedScore * 0.22 +
+      reactionScore * 0.12 +
+      efficiencyScore * 0.18 +
+      consistency * 0.2) / 0.72;
+  const score = clamp(raw, 0, 100);
 
   return {
+    kind: "flick",
     attempts: total,
     hits: hits.length,
     misses,
@@ -129,15 +147,16 @@ export interface TrackingScoringInput {
   samples: TrackingSample[];
   targetRadius: number;
   seed: number;
-  method?: TrackingScoringMethod;
   coveredTimeMs?: number;
 }
 
 export function computeTrackingScore(input: TrackingScoringInput): TrackingResult {
   const { samples, targetRadius } = input;
-  const metrics = trackingMetrics(samples, targetRadius, input.method ?? "time");
+  const metrics = trackingMetrics(samples, targetRadius);
   if (!metrics) return emptyTracking(input);
   const { avgError, medianError, errorStd, velocityDiffRatio, jitter } = metrics;
+  // 覆盖率：测试场景始终按指针事件采样传入 coveredTimeMs（v9 起）；
+  // 未传入时回退到逐帧样本内的时间加权覆盖率（仅直接调用本函数时）。
   const coveredTime = input.coveredTimeMs;
   const coverage = coveredTime !== undefined && Number.isFinite(coveredTime) && metrics.durationMs > 0
     ? clamp(coveredTime / metrics.durationMs, 0, 1)
@@ -168,6 +187,7 @@ export function computeTrackingScore(input: TrackingScoringInput): TrackingResul
 
   return {
     ...metrics,
+    kind: "tracking",
     coverage,
     sampleCount: samples.length,
     score,
@@ -186,6 +206,7 @@ export function computeTrackingScore(input: TrackingScoringInput): TrackingResul
 
 function emptyTracking(input: TrackingScoringInput): TrackingResult {
   return {
+    kind: "tracking",
     durationMs: 0,
     sampleCount: input.samples.length,
     avgError: 0,
@@ -237,16 +258,17 @@ export function computeMicroScore(input: MicroScoringInput): MicroResult {
   const precisionScore = total ? clamp(100 * (1 - avgHoldError / (targetRadius * 0.9)), 0, 100) : 0;
   // 速度：900ms 满分，每慢 8ms 扣 1 分
   const speedScore = total ? clamp(100 - (avgCompletion - 900) / 8, 0, 100) : 0;
-  const correctionPenalty = clamp(avgCorr - 1.5, 0, 10) * 4;
 
-  // 精度 50% + 速度 20% + 稳定性 30% − 修正惩罚
+  // 精度 50% + 速度 20% + 稳定性 30%。修正不在此扣（见文件头
+  // “惩罚归属”）：修正只在综合层按 (Flick+Micro)/2 的均值扣一次。
   const score = clamp(
-    precisionScore * 0.5 + speedScore * 0.2 + stability * 0.3 - correctionPenalty,
+    precisionScore * 0.5 + speedScore * 0.2 + stability * 0.3,
     0,
     100
   );
 
   return {
+    kind: "micro",
     attempts: total,
     hits: records.length,
     misses: 0,
@@ -270,6 +292,27 @@ export function computeMicroScore(input: MicroScoringInput): MicroResult {
 
 /* ================= 综合 ================= */
 
+/**
+ * Split-half 可靠性（B9 的最小确认复测）：
+ * 把一次 Flick 的目标记录按顺序分成前半/后半，各算一次 Flick 分，
+ * 返回两者差的绝对值。差值大说明同一次测试内的表现不稳定，推荐的
+ * 置信度应下调——这是在不增加测试轮次的前提下复用已有数据的确认。
+ * 任一半少于 2 条记录时返回 null（无法估计）。注意：这不是两次独立
+ * 测量，不能替代盲测 A/B 复测（见下一版本）；它只衡量同一次测试的
+ * 内在一致性。
+ */
+export function splitHalfFlickDifference(
+  records: FlickTargetRecord[],
+  targetRadius: number,
+  durationMs: number
+): number | null {
+  const half = Math.floor(records.length / 2);
+  if (half < 2 || records.length - half < 2) return null;
+  const first = computeFlickScore({ records: records.slice(0, half), targetRadius, durationMs });
+  const second = computeFlickScore({ records: records.slice(half), targetRadius, durationMs });
+  return Math.abs(first.score - second.score);
+}
+
 export interface PenaltyInput {
   overshootRate: number;
   undershootRate: number;
@@ -277,7 +320,11 @@ export interface PenaltyInput {
   avgCorrections: number;
 }
 
-/** 综合惩罚项（0~100 分中扣除） */
+/**
+ * 综合惩罚项（0~100 分中扣除）。这是唯一扣罚过冲/欠冲/未命中/修正
+ * 的地方（见文件头“惩罚归属”）：分项分数里不再重复扣。
+ * avgCorrections 为 (Flick + Micro)/2 的均值，修正只按该均值扣一次。
+ */
 export function computePenalties(p: PenaltyInput): number {
   const missPenalty = p.missRate * 12;
   const overshootPenalty = p.overshootRate * 8;
@@ -293,15 +340,28 @@ export interface OverallInput {
   penalties: number;
 }
 
+/** 综合分权重（Round 7）：一致性 5%，释放的 10% 按 30/30/25 成比例分给三项测试 */
+const OVERALL_WEIGHTS = {
+  flick: 0.3353,
+  tracking: 0.3353,
+  micro: 0.2794,
+  consistency: 0.05,
+} as const;
+
 /**
  * Overall Sensitivity Score：
- * Flick 30% + Tracking 30% + Micro 25% + Consistency 15% - Penalties
+ * Flick 33.53% + Tracking 33.53% + Micro 27.94% + Consistency 5% - Penalties。
+ * 一致性只占 5%：它是三项分数的离散程度，专精型玩家（某项强、某项弱）
+ * 在此项天然偏低，不应因此被大幅扣分；三项实测成绩本身占 95%。
  */
 export function computeOverallScore(input: OverallInput): number {
   if (input.flickScore === 0 && input.trackingScore === 0 && input.microScore === 0) return 0;
   const consistency = consistencyAcross(input.flickScore, input.trackingScore, input.microScore);
   const raw =
-    input.flickScore * 0.3 + input.trackingScore * 0.3 + input.microScore * 0.25 + consistency * 0.15;
+    input.flickScore * OVERALL_WEIGHTS.flick +
+    input.trackingScore * OVERALL_WEIGHTS.tracking +
+    input.microScore * OVERALL_WEIGHTS.micro +
+    consistency * OVERALL_WEIGHTS.consistency;
   return clamp(raw - input.penalties, 0, 100);
 }
 

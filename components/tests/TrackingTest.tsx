@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAim, type FrameData, type Scene } from "@/components/aim/AimArena";
 import { computeTrackingScore } from "@/lib/scoring";
-import { coveredTrackingMs, type TrackingScoringMethod } from "@/lib/tracking-metrics";
+import { coveredTrackingMs } from "@/lib/tracking-metrics";
 import type { ScenePlan } from "@/lib/test-plan";
-import { TRACKING_RADIUS, configFor, mulberry32 } from "./shared";
+import { TRACKING_RADIUS, TRAIL_LIMIT, configFor, mulberry32, useTrail } from "./shared";
 import { useActiveTest } from "@/hooks/useActiveTest";
 import type { TestMode, TrackingResult, TrackingSample } from "@/types";
 import type { SceneTarget } from "@/components/aim/Target";
@@ -13,8 +13,6 @@ import type { SceneTarget } from "@/components/aim/Target";
 interface TrackingTestProps {
   mode: TestMode;
   plan?: ScenePlan;
-  scoringMethod?: TrackingScoringMethod;
-  eventCoverage?: boolean;
   onComplete: (result: TrackingResult) => void;
 }
 
@@ -41,17 +39,28 @@ interface TrackParams {
  * Tracking Test：
  * 目标沿“正弦叠加 + 漂移”的平滑曲线运动（速度时刻变化，但连续可预测）。
  * 逐帧记录 cursor-target 距离 / 覆盖 / 速度匹配 / 抖动。
+ * 指标一律按时间加权汇总，覆盖率一律按指针事件采样（Round 18：旧的逐帧
+ * 计分与逐帧覆盖率随 v1/v9 之前进度的迁移而删除）。
  */
-export function TrackingTest({ mode, onComplete, scoringMethod = "time", eventCoverage = true, plan }: TrackingTestProps) {
+export function TrackingTest({ mode, onComplete, plan }: TrackingTestProps) {
   const aim = useAim();
   const cfg = configFor(mode);
-  const recordsCoverage = eventCoverage && scoringMethod === "time";
   const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
+  // 渲染期写 ref 会触发 react-hooks/refs；改为 effect 同步。回调只在
+  // rAF / 指针事件里读取 onCompleteRef.current，effect 一定先于它们执行。
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  });
+
+  // 随机种子只在挂载时生成一次：useState 懒初始化是 purity 规则接受的
+  // 位置，useRef 对象字面量里直接调 Math.random() 则不允许。
+  const [seed] = useState(() => plan?.seed ?? Math.floor(Math.random() * 1e9));
+
+  const pushTrail = useTrail(TRAIL_LIMIT);
 
   const s = useRef({
     durationMs: cfg.trackingDurationMs,
-    seed: plan?.seed ?? Math.floor(Math.random() * 1e9),
+    seed,
     params: null as TrackParams | null,
     samples: [] as TrackingSample[],
     startedAt: 0,
@@ -140,8 +149,7 @@ export function TrackingTest({ mode, onComplete, scoringMethod = "time", eventCo
       samples: s.samples,
       targetRadius: TRACKING_RADIUS,
       seed: s.seed,
-      method: scoringMethod,
-      coveredTimeMs: recordsCoverage ? s.coveredTimeMs : undefined,
+      coveredTimeMs: s.coveredTimeMs,
     });
     onCompleteRef.current(result);
   };
@@ -152,10 +160,6 @@ export function TrackingTest({ mode, onComplete, scoringMethod = "time", eventCo
     if (!previous) s.startedAt = f.now;
     // 第一帧只记录起点，然后按实际测量间隔推进。
     const elapsedMs = previous ? previous.t + f.dt : 0;
-    if (scoringMethod === "frames" && elapsedMs >= s.durationMs) {
-      finish();
-      return;
-    }
     const t = Math.min(elapsedMs, s.durationMs);
     const tSec = t / 1000;
     s.params ??= buildParams(f);
@@ -170,7 +174,7 @@ export function TrackingTest({ mode, onComplete, scoringMethod = "time", eventCo
     }
     const sample = { t, cursorX, cursorY, targetX: tp.x, targetY: tp.y };
     s.samples.push(sample);
-    if (recordsCoverage) recordCoverage(sample);
+    recordCoverage(sample);
     if (t >= s.durationMs) {
       finish();
       return;
@@ -185,8 +189,7 @@ export function TrackingTest({ mode, onComplete, scoringMethod = "time", eventCo
       born: f.now,
     };
     scene.targets = [target];
-    scene.trail.push({ x: f.x, y: f.y, t: f.now });
-    if (scene.trail.length > 60) scene.trail.splice(0, scene.trail.length - 60);
+    pushTrail(scene, f.x, f.y, f.now);
     scene.progress = {
       done: Math.round(tSec * 10),
       total: Math.round(s.durationMs / 100),
@@ -201,12 +204,10 @@ export function TrackingTest({ mode, onComplete, scoringMethod = "time", eventCo
     s.lastCoverage = null;
     s.coveredTimeMs = 0;
     s.finished = false;
-    aim.sceneRef.current.targets = [];
-    aim.sceneRef.current.trail = [];
-    aim.sceneRef.current.progress = undefined;
+    aim.resetScene();
   };
 
-  useActiveTest({ onFrame, onPointerMove: recordsCoverage ? onPointerMove : undefined, onReset });
+  useActiveTest({ onFrame, onPointerMove, onReset });
 
   return null;
 }

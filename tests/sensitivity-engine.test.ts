@@ -3,7 +3,7 @@ import { SensitivitySearch, ROUND_STEPS } from "../lib/sensitivity-engine";
 import { labelFor } from "../lib/sensitivity-engine";
 import { clampSensitivity, roundSensitivity } from "../lib/mouse-math";
 
-function fakeFlick(score: number) {
+function fakeFlick(score: number, splitHalfDifference?: number) {
   return {
     score,
     overshootRate: 0.1,
@@ -13,6 +13,7 @@ function fakeFlick(score: number) {
     avgCorrections: 1,
     avgTimeToTarget: 500,
     accuracy: 0.9,
+    ...(splitHalfDifference === undefined ? {} : { splitHalfDifference }),
   } as never;
 }
 function fakeTracking(score: number) {
@@ -145,12 +146,19 @@ describe("search update", () => {
 
   it.each([
     { mode: "quick", next: null, rounds: 2 },
-    { mode: "standard", next: [0.051, 0.056], rounds: 3 },
-  ] as const)("preserves the skipped steps of saved $mode searches using the previous policy", ({ mode, next, rounds }) => {
-    const search = new SensitivitySearch(0.053, 800, mode, "all-high");
+    // Round 18：all-high 推荐已随 v1–v5 进度迁移而删除，统一用连续区域。
+    // 第二轮候选仍为 [0.051, 0.057]；但第三轮 8% 步长的新值 0.055 被
+    // 低分邻居 0.053 挡住（连续区域不跨过低分点），5% 步长的新值又全已
+    // 测过或被钳制到已测的下限 0.05，于是标准模式也在第 2 轮后结束。
+    { mode: "standard", next: null, rounds: 2 },
+  ] as const)("uses the contiguous high-score region for saved $mode searches", ({ mode, next, rounds }) => {
+    const search = new SensitivitySearch(0.053, 800, mode);
     completeRound(search, search.initialCandidates(), (s) => s === 0.05 ? 80 : 20);
     const second = search.nextRound();
-    expect(second).toEqual([0.052, 0.058]);
+    // Round 7：一致性权重 15%→5%，三项同分时综合分由 0.85×分+15 变为
+    // 0.95×分+5（再扣 1.4 惩罚），高分 81.6→79.6、低分 30.6→22.6，
+    // 分数平方加权中心更贴近高分候选 0.05，第二轮候选随之移动 0.001。
+    expect(second).toEqual([0.051, 0.057]);
     completeRound(search, second!, () => 80);
 
     // The 8% step proposes 0.050 / 0.053 / 0.058, all measured. Only standard has a finer step left.
@@ -204,6 +212,29 @@ describe("recommendation", () => {
     expect(rec.hasSeparatedHighScores).toBe(true);
   });
 
+  it("caps confidence when the best candidate's flick split-half difference is large (B9)", () => {
+    // 两个相近候选（0.35 @90、0.36 @85，分差 ≥2 且区间不窄）：
+    // 无 split-half 问题时置信度约 90；最佳候选前后半段分差 30（>20）
+    // 时应被降级到 55 上限。
+    const run = (splitHalf: number) => {
+      const search = new SensitivitySearch(0.35, 800, "quick");
+      search.completeCandidate(0.35, {
+        flick: fakeFlick(90, splitHalf),
+        tracking: fakeTracking(90), micro: fakeMicro(90),
+      });
+      search.completeCandidate(0.36, {
+        flick: fakeFlick(85), tracking: fakeTracking(85), micro: fakeMicro(85),
+      });
+      return search.recommend();
+    };
+    const unstable = run(30);
+    expect(unstable.confidence).toBeLessThanOrEqual(55);
+    expect(unstable.reason).toContain("前后半段");
+    const stable = run(5);
+    expect(stable.confidence).toBeGreaterThan(55);
+    expect(stable.reason).not.toContain("前后半段");
+  });
+
   it("keeps a single legal point when nearby low scores leave no gap to explore", () => {
     const search = new SensitivitySearch(0.35, 800, "quick");
     search.initialCandidates();
@@ -213,7 +244,57 @@ describe("recommendation", () => {
       });
     }
     expect(search.nextRound()).toBeNull();
-    expect(search.recommend()).toMatchObject({ sensitivity: 0.35, rangeMin: 0.35, rangeMax: 0.35 });
+    // B7：邻居夹紧曾把区间挤成 [0.35, 0.35] 零宽；现以推荐值为中心
+    // 重建最小宽度区间，推荐值本身仍为 0.35。
+    expect(search.recommend()).toMatchObject({ sensitivity: 0.35, rangeMin: 0.349, rangeMax: 0.351 });
+  });
+
+  it("B7: neighbour clamping at low sensitivity cannot squeeze the range to zero width", () => {
+    // 0.06 附近的低分邻居只剩 0.001 间距：夹紧前区间 [0.048, 0.072]，
+    // 夹紧后曾退化为 [0.06, 0.06] 零宽，绕过了最小半宽保护。
+    const search = new SensitivitySearch(0.06, 800, "quick");
+    search.initialCandidates();
+    for (const [sensitivity, score] of [[0.059, 30], [0.06, 95], [0.061, 30], [0.072, 94]]) {
+      search.completeCandidate(sensitivity, {
+        flick: fakeFlick(score), tracking: fakeTracking(score), micro: fakeMicro(score),
+      });
+    }
+    expect(search.nextRound()).toBeNull();
+    const rec = search.recommend();
+    expect(rec.sensitivity).toBe(0.06);
+    expect(rec.rangeMin).toBeLessThanOrEqual(rec.rangeMax);
+    // 宽度按游戏精度（3 位小数）比较：0.052 - 0.05 的浮点结果略小于 0.002
+    expect(roundSensitivity(rec.rangeMax - rec.rangeMin)).toBeGreaterThanOrEqual(0.002);
+    expect(rec.rangeMin).toBe(0.059);
+    expect(rec.rangeMax).toBe(0.061);
+  });
+
+  it("B7: minimum-width rebuild shifts instead of clipping at the lower bound", () => {
+    // 推荐值就是下限 0.05：以推荐值为中心的最小区间 [0.049, 0.051]
+    // 会被夹紧截断为 [0.05, 0.051]（宽 0.001），应平移为 [0.05, 0.052]。
+    const search = new SensitivitySearch(0.05, 800, "quick");
+    search.initialCandidates();
+    for (const [sensitivity, score] of [[0.05, 95], [0.051, 30], [0.06, 94]]) {
+      search.completeCandidate(sensitivity, {
+        flick: fakeFlick(score), tracking: fakeTracking(score), micro: fakeMicro(score),
+      });
+    }
+    const rec = search.recommend();
+    expect(rec.sensitivity).toBe(0.05);
+    expect(rec.rangeMin).toBe(0.05);
+    expect(rec.rangeMax).toBe(0.052);
+    expect(roundSensitivity(rec.rangeMax - rec.rangeMin)).toBeGreaterThanOrEqual(0.002);
+  });
+
+  it("B7: a normal-width interval is left unchanged", () => {
+    // 两个相近高分候选，区间宽 0.01（≥ 0.002），不应被重建改动。
+    const search = new SensitivitySearch(0.35, 800, "quick");
+    search.completeCandidate(0.35, { flick: fakeFlick(90), tracking: fakeTracking(90), micro: fakeMicro(90) });
+    search.completeCandidate(0.36, { flick: fakeFlick(85), tracking: fakeTracking(85), micro: fakeMicro(85) });
+    const rec = search.recommend();
+    expect(rec.sensitivity).toBe(0.355);
+    expect(rec.rangeMin).toBe(0.35);
+    expect(rec.rangeMax).toBe(0.36);
   });
 
   it("refuses a recommendation when every candidate has zero weight", () => {
@@ -294,8 +375,9 @@ describe("recommendation", () => {
     search.completeCandidate(0.351, { flick: fakeFlick(89), tracking: fakeTracking(89), micro: fakeMicro(89) });
     const rec = search.recommend();
     expect(rec.basisCount).toBe(2);
-    // 两个几乎相同的候选 → 区间极窄，置信度必须被窄区间惩罚压低（低于 90 上限）
-    expect(rec.rangeMax - rec.rangeMin).toBeCloseTo(0.001, 3);
+    // 两个几乎相同的候选 → 区间曾极窄（宽 0.001）；B7 以推荐值为中心
+    // 重建为最小宽度 0.002，置信度仍被窄区间惩罚压低（低于 90 上限）
+    expect(rec.rangeMax - rec.rangeMin).toBeCloseTo(0.002, 3);
     expect(rec.confidence).toBeLessThan(90);
   });
 

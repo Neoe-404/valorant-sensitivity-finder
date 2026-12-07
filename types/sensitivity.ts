@@ -4,12 +4,15 @@
 
 import type { AimProfile, AnalysisItem } from "./analysis";
 import type { CalibrationResult, FlickResult, MicroResult, TrackingResult } from "./aim";
-import type { PlayerSettings } from "./settings";
+import type { PlayerSettings, TestMode } from "./settings";
 
-export type CalibrationSummary = Pick<CalibrationResult, "avgMoveSpeed" | "avgClickDelay" | "hitRate" | "clicks">;
+export type CalibrationSummary = Pick<CalibrationResult, "avgMoveSpeed" | "avgClickDelay" | "hitRate" | "clicks" | "moveSpeedBasis">;
 export type FlickMeasurement = Pick<FlickResult,
   "score" | "overshootRate" | "undershootRate" | "misses" | "attempts" | "avgCorrections" | "avgTimeToTarget" | "accuracy"
->;
+> & {
+  /** Split-half 前后半段 Flick 分差（B9），无足够记录时省略 */
+  splitHalfDifference?: number;
+};
 export type TrackingMeasurement = Pick<TrackingResult, "score">;
 export type MicroMeasurement = Pick<MicroResult, "score" | "avgCorrections">;
 
@@ -20,7 +23,16 @@ export type RecordedTest = { sensitivity: number } & (
 );
 
 export interface TestProgress {
-  /** 2 起跟枪按时间计分，3 起匹配难度，4 起微调按时间计分，5 起甩枪计入未命中，6 起按连续区域推荐，7 起甩枪、8 起微调、9 起跟枪覆盖率按事件采样，10 起固定测试坐标。 */
+  /**
+   * 存储格式的版本。内存中的进度始终是 10：parseTestProgress 在读取时把
+   * 旧版本（1–9）迁移到 10，TestRun 只生成 version 10；1–9 只出现在
+   * localStorage 里的旧记录中。
+   * 各版本引入的语义（“N 起”表示自该版本起启用）：2 跟枪按时间计分，
+   * 3 匹配难度（场景计划），4 微调按时间加权计分，5 甩枪计入未命中，
+   * 6 按连续区域推荐，7 甩枪按事件采样，8 微调按事件采样，9 跟枪覆盖率
+   * 按事件采样，10 固定测试坐标。
+   * （Round 18：旧版本兼容分支已删除；迁移见 parseTestProgress。）
+   */
   version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
   id: string;
   settings: PlayerSettings;
@@ -36,6 +48,8 @@ export interface CandidateMetrics {
   avgCorrections: number;
   avgTimeToTarget: number;
   flickAccuracy: number;
+  /** Split-half 前后半段 Flick 分差（B9），无足够记录/旧快照时缺省 */
+  flickSplitHalfDifference?: number | null;
 }
 
 export interface CandidateScore {
@@ -79,7 +93,7 @@ export interface SessionSnapshot {
   settings: {
     dpi: number;
     baseSensitivity: number;
-    mode: string;
+    mode: TestMode;
   };
   rounds: number;
   candidates: CandidateScore[];
@@ -87,6 +101,60 @@ export interface SessionSnapshot {
   profile: AimProfile;
   analysis: AnalysisItem[];
   calibration: CalibrationSummary | null;
+  /** 盲测 A/B 复测结果（Step 2 起）。旧快照没有该字段，仍可正常读取。 */
+  abVerification?: ABVerification;
+}
+
+/** 盲测臂：A = 原灵敏度，B = 推荐值。测试中只显示“方案 A / 方案 B”。 */
+export type ABArm = "A" | "B";
+
+export type ABVerdict = "try" | "keep" | "uncertain";
+
+/** 一侧（一个方案）在单轮内的三项分 + 综合分。 */
+export interface ABArmScores {
+  flick: number;
+  tracking: number;
+  micro: number;
+  overall: number;
+}
+
+/** 单轮 A/B 对照：两臂各测一组 Flick + Tracking + Micro（同难度、同场景方案）。 */
+export interface ABRoundResult {
+  round: 1 | 2;
+  /** 本轮先测的方案（ABBA 交错：第一轮 A 先，第二轮 B 先）。 */
+  firstArm: ABArm;
+  a: ABArmScores;
+  b: ABArmScores;
+  /** 本轮综合分差：B − A（正数表示候选值更好）。 */
+  overallDiff: number;
+}
+
+/** 逐项平均分差：B − A（正数表示候选值更好）。 */
+export interface ABItemDiffs {
+  flick: number;
+  tracking: number;
+  micro: number;
+  overall: number;
+}
+
+/**
+ * 盲测 A/B 复测的完整结果，随快照存入历史（见 SessionSnapshot.abVerification）。
+ * mapping 在测试完成前只存在于内存：A = 原灵敏度，B = 推荐值，
+ * 结果页才揭示对应关系。
+ */
+export interface ABVerification {
+  completedAt: number;
+  originalSensitivity: number;
+  recommendedSensitivity: number;
+  /** 交错顺序（ABBA）：每侧各有一次先测、一次后测，抵消热身与疲劳偏差。 */
+  armOrder: ABArm[];
+  rounds: ABRoundResult[];
+  verdict: ABVerdict;
+  /** 两轮综合分差（B − A）的平均值。 */
+  meanOverallDiff: number;
+  itemDiffs: ABItemDiffs;
+  /** 一句话结论（含收益与代价），结果页直接展示。 */
+  summary: string;
 }
 
 /** 历史记录（History Page 展示用） */
