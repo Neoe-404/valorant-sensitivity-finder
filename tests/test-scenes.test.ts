@@ -4,11 +4,15 @@ import type { CalibrationResult, FlickResult, MicroResult, TrackingResult } from
 
 // Exercise the real Canvas callbacks with a deterministic clock and hook host.
 // Browser input and React rendering are checked separately; these tests cover scene transitions.
-type SceneAim = Pick<AimContextValue, "getCursor" | "registerActive" | "sceneRef" | "pause">;
+type SceneAim = Pick<AimContextValue, "getCursor" | "registerActive" | "sceneRef" | "pause" | "resetScene">;
 const host = vi.hoisted(() => ({ aim: null as SceneAim | null }));
 vi.mock("react", () => ({
   useRef: (current: unknown) => ({ current }),
   useEffect: (effect: () => void) => { effect(); },
+  // 懒初始化只调用一次，返回固定 setter（场景组件不更新这些 state）。
+  useState: (init: unknown) => [typeof init === "function" ? (init as () => unknown)() : init, () => {}],
+  // useTrail 的 useCallback 在测试里直接返回原回调（无重渲染可言）。
+  useCallback: (fn: unknown) => fn,
 }));
 vi.mock("../components/aim/AimArena", () => ({ useAim: () => host.aim }));
 
@@ -37,14 +41,23 @@ beforeEach(() => {
     registerActive: (api: ActiveTestApi | null) => { if (api) active = api; },
     sceneRef: { current: scene },
     pause,
+    resetScene: () => {
+      scene.targets = [];
+      scene.trail = [];
+      scene.progress = undefined;
+    },
   };
 });
 afterEach(() => vi.restoreAllMocks());
 
-function frame(dt = 16, x = cursor.x, y = cursor.y) {
+function frame(dt = 16, x = cursor.x, y = cursor.y, rawDx?: number, rawDy?: number) {
   now += dt;
   cursor = { x, y };
   const f: FrameData = { now, dt, x, y, dx: 0, dy: 0, w: 1920, h: 1080, dpr: 1, fps: 60 };
+  if (rawDx !== undefined && rawDy !== undefined) {
+    f.rawDx = rawDx;
+    f.rawDy = rawDy;
+  }
   active.onFrame(f, scene);
 }
 
@@ -65,9 +78,9 @@ describe("tracking timing", () => {
       trajectory.push(scene.targets[0]);
     }
 
-    const measure = (excursions: boolean, eventCoverage = true) => {
+    const measure = (excursions: boolean) => {
       const complete = vi.fn<(result: TrackingResult) => void>();
-      TrackingTest({ mode: "quick", plan, eventCoverage, onComplete: complete });
+      TrackingTest({ mode: "quick", plan, onComplete: complete });
       frame(0, trajectory[0].x, trajectory[0].y);
       for (let index = 1; index <= trajectory.length; index++) {
         const previous = trajectory[index - 1];
@@ -87,7 +100,6 @@ describe("tracking timing", () => {
     expect(returning.coverage).toBeCloseTo(0.5, 2);
     expect(returning.velocityDiffRatio).toBeCloseTo(steady.velocityDiffRatio, 7);
     expect(returning.score).toBeLessThan(steady.score);
-    expect(measure(true, false).coverage).toBeCloseTo(1, 7);
   });
 
   it.each([0, 1])("asks to retry when the cursor only varies by %s px", (jitter) => {
@@ -166,17 +178,106 @@ describe("calibration", () => {
     CalibrationTest({ mode: "quick", onComplete: complete });
     now += 60000;
     for (let i = 0; i < 6; i++) {
-      frame(16, 960, 540);
-      frame(16, 1060, 540);
+      frame(16, 960, 540); // 生成目标
+      frame(16, 1060, 540); // 首次移动：100px，反应 16ms
+      frame(100, 1060, 540); // 移动后停留 100ms 再点击
       click(1080, 540);
     }
     expect(complete).toHaveBeenCalledTimes(1);
     const result = complete.mock.calls[0][0];
     expect(result.clicks).toBe(6);
-    expect(result.durationMs).toBe(192);
-    expect(result.avgMoveSpeed * result.avgClickDelay * result.clicks / 1000).toBeCloseTo(720, 5);
+    expect(result.durationMs).toBe(792);
+    // 每目标：移动 120px（帧内 100px + 点击前 20px），纯移动时间 100ms；
+    // 点击延迟 116ms（含 16ms 反应），速度只按纯移动时间算。
+    expect(result.avgClickDelay).toBe(116);
+    expect(result.avgMoveSpeed).toBeCloseTo(1200, 5);
     frame();
     expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the same move speed when only the reaction delay grows", () => {
+    const measure = (reactionMs: number) => {
+      const complete = vi.fn<(result: CalibrationResult) => void>();
+      CalibrationTest({ mode: "quick", onComplete: complete });
+      now += 60000;
+      for (let i = 0; i < 6; i++) {
+        frame(16, 960, 540); // 生成目标
+        // 反应期内准星不动
+        for (let waited = 0; waited < reactionMs; waited += 100) frame(100, 960, 540);
+        frame(16, 1060, 540); // 首次移动
+        frame(100, 1060, 540); // 移动后 100ms 点击
+        click(1080, 540);
+      }
+      expect(complete).toHaveBeenCalledTimes(1);
+      return complete.mock.calls[0][0];
+    };
+
+    const fast = measure(0);
+    const slow = measure(500);
+    // 同样的移动（120px / 100ms），反应从 16ms 拖到 516ms，速度不变；
+    // 点击延迟如实变长，证明分母不再含反应时间。
+    expect(fast.avgMoveSpeed).toBeCloseTo(1200, 5);
+    expect(slow.avgMoveSpeed).toBeCloseTo(fast.avgMoveSpeed, 5);
+    expect(slow.avgClickDelay).toBeCloseTo(616, 5);
+    expect(slow.avgClickDelay).toBeGreaterThan(fast.avgClickDelay + 400);
+  });
+
+  it("records the first move from pointer events between frames", () => {
+    const complete = vi.fn<(result: CalibrationResult) => void>();
+    CalibrationTest({ mode: "quick", onComplete: complete });
+    now += 60000;
+    for (let i = 0; i < 6; i++) {
+      frame(16, 960, 540);
+      const spawn = now;
+      // 帧之间先移动 100px（事件时间 spawn+50），再于 spawn+150 点击；
+      // 帧采样看不到这次移动，速度仍按事件时间算。
+      active.onPointerMove?.(1060, 540, spawn + 50);
+      now = spawn + 150;
+      click(1080, 540);
+    }
+    expect(complete).toHaveBeenCalledTimes(1);
+    const result = complete.mock.calls[0][0];
+    expect(result.avgClickDelay).toBe(150);
+    expect(result.avgMoveSpeed).toBeCloseTo(1200, 5);
+  });
+
+  it("counts each raw increment once when events and the frame aggregate carry the same movement", () => {
+    // Step 3：事件与帧聚合是同一批原始增量。9 counts 事件 + 同一批的
+    // 9 counts 帧聚合若重复累计，16-count 阈值会在 spawn+16 就触发
+    // （纯移动时间 34ms，速度约 294px/s）；去重后只在第二个 9 counts
+    // 事件到达时触发（spawn+30，纯移动时间 20ms，速度 500px/s）。
+    const complete = vi.fn<(result: CalibrationResult) => void>();
+    CalibrationTest({ mode: "quick", onComplete: complete });
+    now += 60000;
+    for (let i = 0; i < 6; i++) {
+      frame(16, 960, 540); // 生成目标
+      const spawn = now;
+      active.onPointerMove?.(965, 540, spawn + 10, 9, 0); // 9 counts，未过阈值
+      frame(6, 965, 540, 9, 0); // 同一批增量的帧聚合：只应被算一次
+      active.onPointerMove?.(970, 540, spawn + 30, 9, 0); // 累计 18 counts，首次移动
+      now = spawn + 50;
+      click(970, 540);
+    }
+    expect(complete).toHaveBeenCalledTimes(1);
+    const result = complete.mock.calls[0][0];
+    expect(result.avgClickDelay).toBe(50);
+    // 每目标：移动 10px（帧内 5px + 点击前 5px），纯移动时间 20ms。
+    expect(result.avgMoveSpeed).toBeCloseTo(500, 5);
+  });
+
+  it("excludes targets clicked without any detected movement from the speed baseline", () => {
+    const complete = vi.fn<(result: CalibrationResult) => void>();
+    CalibrationTest({ mode: "quick", onComplete: complete });
+    now += 60000;
+    for (let i = 0; i < 6; i++) {
+      frame(16, 960, 540);
+      click(960, 540);
+    }
+    expect(complete).toHaveBeenCalledTimes(1);
+    const result = complete.mock.calls[0][0];
+    expect(result.clicks).toBe(6);
+    // 未移动就点击：没有可计的纯移动时间，速度记 0 而不是拿点击延迟充数。
+    expect(result.avgMoveSpeed).toBe(0);
   });
 
   it("does not count paused wall-clock time toward the limit", () => {
@@ -203,10 +304,11 @@ describe("calibration", () => {
     for (let index = 0; index < 6; index++) {
       frame(0);
       frame(100, scene.targets[0].x, scene.targets[0].y);
+      frame(100, scene.targets[0].x, scene.targets[0].y);
       click();
     }
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(complete.mock.calls[0][0]).toMatchObject({ clicks: 6, durationMs: 600, hitRate: 1 });
+    expect(complete.mock.calls[0][0]).toMatchObject({ clicks: 6, durationMs: 1200, hitRate: 1 });
   });
 
   it("uses completed attempts for speed after timing out on a later target", () => {
@@ -214,12 +316,13 @@ describe("calibration", () => {
     CalibrationTest({ mode: "quick", onComplete: complete });
     frame(0);
     frame(100, 1060, 540);
+    frame(100, 1060, 540);
     click();
     for (let index = 0; index < 200; index++) frame(100, 1060 + index, 540);
 
     expect(complete).toHaveBeenCalledTimes(1);
     expect(complete.mock.calls[0][0]).toMatchObject({
-      clicks: 1, durationMs: 20000, avgMoveSpeed: 1000, avgClickDelay: 100,
+      clicks: 1, durationMs: 20000, avgMoveSpeed: 1000, avgClickDelay: 200,
     });
   });
 });
@@ -228,7 +331,7 @@ describe("micro target completion", () => {
   it("uses the same event timing at different display rates", () => {
     const measure = (refreshMs: number) => {
       const complete = vi.fn<(result: MicroResult) => void>();
-      MicroAdjustmentTest({ mode: "quick", holdSampling: "events", onComplete: complete });
+      MicroAdjustmentTest({ mode: "quick", onComplete: complete });
       for (let targetIndex = 0; targetIndex < 8; targetIndex++) {
         frame();
         const target = scene.targets[0];
@@ -262,7 +365,7 @@ describe("micro target completion", () => {
   });
 
   it("restarts the hold when two movement events leave and reenter before the next frame", () => {
-    MicroAdjustmentTest({ mode: "quick", holdSampling: "events", onComplete: vi.fn() });
+    MicroAdjustmentTest({ mode: "quick", onComplete: vi.fn() });
     frame();
     const target = scene.targets[0];
     active.onPointerMove?.(target.x, target.y, now + 8);
@@ -279,7 +382,7 @@ describe("micro target completion", () => {
   });
 
   it("finishes the hold at the deadline before applying a later exit event", () => {
-    MicroAdjustmentTest({ mode: "quick", holdSampling: "events", onComplete: vi.fn() });
+    MicroAdjustmentTest({ mode: "quick", onComplete: vi.fn() });
     frame();
     const target = scene.targets[0];
     active.onPointerMove?.(target.x, target.y, now + 8);
@@ -290,35 +393,8 @@ describe("micro target completion", () => {
     expect(scene.hitMarks).toHaveLength(1);
   });
 
-  it("measures the same hold error at different sampling rates and excludes movement after the deadline", () => {
-    const measure = (intervals: number[]) => {
-      const complete = vi.fn<(result: MicroResult) => void>();
-      MicroAdjustmentTest({ mode: "quick", holdSampling: "time-weighted", onComplete: complete });
-      for (let i = 0; i < 8; i++) {
-        frame();
-        const target = scene.targets[0];
-        frame(16, target.x + 8, target.y);
-        let elapsed = 0;
-        for (const dt of intervals) {
-          elapsed += dt;
-          const error = elapsed <= 125 ? 8 - 4 * elapsed / 125 : 4 - 2 * (elapsed - 125) / 125;
-          frame(dt, target.x + error, target.y);
-        }
-      }
-      expect(complete).toHaveBeenCalledTimes(1);
-      return complete.mock.calls[0][0];
-    };
-    const denseStart = measure([25, 25, 25, 25, 25, 135]);
-    const denseEnd = measure([125, 25, 25, 25, 25, 35]);
-    expect(denseStart.avgHoldError).toBeCloseTo(4.5, 7);
-    expect(denseEnd.avgHoldError).toBeCloseTo(denseStart.avgHoldError, 7);
-    expect(denseEnd.score).toBeCloseTo(denseStart.score, 7);
-    expect(denseEnd.records[0].holdMs).toBeCloseTo(250, 7);
-    expect(denseEnd.records[0].completionTime).toBeCloseTo(266, 7);
-  });
-
   it("recognizes a completed hold before an exit measured by the next frame", () => {
-    MicroAdjustmentTest({ mode: "quick", holdSampling: "time-weighted", onComplete: vi.fn() });
+    MicroAdjustmentTest({ mode: "quick", onComplete: vi.fn() });
     frame();
     const target = scene.targets[0];
     frame(16, target.x + 8, target.y);
@@ -329,7 +405,7 @@ describe("micro target completion", () => {
   });
 
   it("restarts the hold if the cursor leaves before the deadline", () => {
-    MicroAdjustmentTest({ mode: "quick", holdSampling: "time-weighted", onComplete: vi.fn() });
+    MicroAdjustmentTest({ mode: "quick", onComplete: vi.fn() });
     frame();
     const target = scene.targets[0];
     frame(16, target.x + 8, target.y);
@@ -360,9 +436,10 @@ describe("micro target completion", () => {
     expect(Math.hypot(next.x - cursor.x, next.y - cursor.y)).toBeCloseTo(distance, 7);
   });
 
-  it.each(["events", "time-weighted", "frames"] as const)("completes only once and clears the scene with %s sampling", (holdSampling) => {
+  // Round 18：逐帧 / 时间加权采样已随旧进度迁移而删除，只保留事件采样。
+  it("completes only once and clears the scene with event sampling", () => {
     const complete = vi.fn<(result: MicroResult) => void>();
-    MicroAdjustmentTest({ mode: "quick", holdSampling, onComplete: complete });
+    MicroAdjustmentTest({ mode: "quick", onComplete: complete });
     for (let i = 0; i < 8; i++) {
       frame();
       expect(scene.targets).toHaveLength(1);
@@ -375,7 +452,7 @@ describe("micro target completion", () => {
     expect(complete).toHaveBeenCalledTimes(1);
     expect(complete.mock.calls[0][0].hits).toBe(8);
     const first = complete.mock.calls[0][0].records[0];
-    expect(first.holdMs).toBeCloseTo(holdSampling === "frames" ? 251 : 250, 7);
+    expect(first.holdMs).toBeCloseTo(250, 7);
     frame();
     expect(complete).toHaveBeenCalledTimes(1);
     expect(scene.targets).toEqual([]);
@@ -454,13 +531,12 @@ describe("flick target completion", () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { movementSampling: "events", reactionTime: 15, timeToTarget: 25, overshoot: true, pathSampleCount: 3, extraDistance: 180 },
-    { movementSampling: "frames", reactionTime: 40, timeToTarget: 40, overshoot: false, pathSampleCount: 1, extraDistance: 0 },
-  ] as const)("uses the selected $movementSampling sampling when the cursor returns before the next frame", (fixture) => {
-    const { movementSampling, extraDistance, ...measurement } = fixture;
+  // Round 18：逐帧采样已随旧进度迁移而删除，只保留事件采样。
+  // 事件采样会记录帧间往返的全部路径（过冲 + 多余距离），逐帧采样只看到
+  // 每帧的静止位置（反应时间按帧计时、无过冲、无多余距离）。
+  it("uses event sampling when the cursor returns before the next frame", () => {
     const complete = vi.fn<(result: FlickResult) => void>();
-    FlickTest({ mode: "quick", plan: scenePlanFor("ordered-motion", 0), movementSampling, onComplete: complete });
+    FlickTest({ mode: "quick", plan: scenePlanFor("ordered-motion", 0), onComplete: complete });
     for (let index = 0; index < 12; index++) {
       frame();
       const target = scene.targets[0];
@@ -472,8 +548,51 @@ describe("flick target completion", () => {
       click(target.x, target.y, spawn + 25);
     }
     const first = complete.mock.calls[0][0].records[0];
-    expect(first).toMatchObject({ hit: true, ...measurement });
-    expect(first.totalMouseDistance).toBeCloseTo(first.idealDistance + extraDistance, 5);
+    expect(first).toMatchObject({ hit: true, reactionTime: 15, timeToTarget: 25, overshoot: true, pathSampleCount: 3 });
+    expect(first.totalMouseDistance).toBeCloseTo(first.idealDistance + 180, 5);
+  });
+
+  // Step 3：事件路径经 useActiveTest 转发原始增量。9 counts 事件 +
+  // 同一批的 9 counts 帧聚合若重复累计，16-count 阈值会在 spawn+16
+  // 就触发（reactionTime 16）；去重后只在第二个 9 counts 事件到达时
+  // 触发（reactionTime 30）。事件每次只挪 5 虚拟像素，虚拟回退
+  // （12px）也不会提前触发，测的就是原始增量路径本身。
+  it("detects the first move from event raw counts without double-counting the frame aggregate", () => {
+    vi.mocked(Math.random).mockReturnValue(0.25);
+    const complete = vi.fn<(result: FlickResult) => void>();
+    FlickTest({ mode: "quick", onComplete: complete }); // 12 targets
+    for (let i = 0; i < 12; i++) {
+      frame(16, 960, 540); // 生成目标，准星回到 (960, 540)
+      const t = scene.targets[0];
+      const spawn = now;
+      active.onPointerMove?.(965, 540, spawn + 10, 9, 0); // 9 counts，未过阈值
+      frame(6, 965, 540, 9, 0); // 同一批增量的帧聚合：只应被算一次
+      active.onPointerMove?.(970, 540, spawn + 30, 9, 0); // 累计 18 counts，首次移动
+      now = spawn + 60;
+      click(t.x, t.y, spawn + 50);
+      scene.hitMarks = [];
+    }
+    expect(complete).toHaveBeenCalledTimes(1);
+    const first = complete.mock.calls[0][0].records[0];
+    expect(first).toMatchObject({ hit: true, reactionTime: 30, timeToTarget: 50 });
+  });
+
+  it("falls back to the 12 virtual-px threshold when event samples carry no raw increments", () => {
+    vi.mocked(Math.random).mockReturnValue(0.25);
+    const complete = vi.fn<(result: FlickResult) => void>();
+    FlickTest({ mode: "quick", onComplete: complete }); // 12 targets
+    for (let i = 0; i < 12; i++) {
+      frame(16, 960, 540); // 生成目标，准星回到 (960, 540)
+      const t = scene.targets[0];
+      const spawn = now;
+      active.onPointerMove?.(975, 540, spawn + 10); // 15px，无原始增量 → 虚拟回退触发
+      now = spawn + 40;
+      click(t.x, t.y, spawn + 25);
+      scene.hitMarks = [];
+    }
+    expect(complete).toHaveBeenCalledTimes(1);
+    const first = complete.mock.calls[0][0].records[0];
+    expect(first).toMatchObject({ hit: true, reactionTime: 10, timeToTarget: 25 });
   });
 
   it("does not classify ongoing back-and-forth movement as a stall", () => {

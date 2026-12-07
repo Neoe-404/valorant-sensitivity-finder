@@ -355,7 +355,7 @@ describe("storage: importing results", () => {
     };
     expect(saveTestProgress(draft, null)).toBe("saved");
     expect(importResult(exportFixture(draft.id))).toEqual({ status: "active-test" });
-    expect(loadTestProgress()).toEqual(draft);
+    expect(loadTestProgress()).toEqual({ ...draft, version: 10 });
     expect(getHistory()).toEqual([]);
   });
 });
@@ -414,7 +414,7 @@ describe("storage: restoring a history backup", () => {
     expect(saveTestProgress(draft, null)).toBe("saved");
     expect(importHistoryFile(JSON.stringify(historyBackup([fakeRecord("other"), fakeRecord(draft.id)])))).toEqual({ status: "active-test" });
     expect(getHistory()).toEqual([]);
-    expect(loadTestProgress()).toEqual(draft);
+    expect(loadTestProgress()).toEqual({ ...draft, version: 10 });
   });
 });
 
@@ -484,6 +484,8 @@ describe("storage: last session & id", () => {
 });
 
 describe("storage: unfinished test progress", () => {
+  // 故意用旧的存储版本（v1）：读取时迁移到 v10（Round 18），
+  // 所以下面 loadTestProgress() 的期望都是 version: 10。
   const initial: TestProgress = {
     version: 1,
     id: "session-in-progress",
@@ -503,7 +505,7 @@ describe("storage: unfinished test progress", () => {
     expect(saveTestProgress(initial, initial)).toBe("conflict");
     expect(clearTestProgress({ ...initial, id: "other-session" })).toBe(false);
     expect(clearTestProgress(initial)).toBe(false);
-    expect(loadTestProgress()).toEqual(advanced);
+    expect(loadTestProgress()).toEqual({ ...advanced, version: 10 });
     expect(clearTestProgress(advanced)).toBe(true);
     expect(loadTestProgress()).toBeNull();
   });
@@ -525,7 +527,7 @@ describe("storage: unfinished test progress", () => {
     expect(loadTestProgress()).toBeNull();
     const next = { ...initial, id: "new-test" };
     expect(saveTestProgress(next, null)).toBe("saved");
-    expect(loadTestProgress()).toEqual(next);
+    expect(loadTestProgress()).toEqual({ ...next, version: 10 });
   });
 
   it.each([
@@ -565,7 +567,7 @@ describe("storage: unfinished test progress", () => {
     expect(saveTestProgress(initial, null)).toBe("saved");
     addHistoryRecord(fakeRecord("different-test"));
     expect(clearHistory()).toEqual([]);
-    expect(loadTestProgress()).toEqual(initial);
+    expect(loadTestProgress()).toEqual({ ...initial, version: 10 });
   });
 
   it("rejects a checkpoint update from a tab that still has an already saved test open", () => {

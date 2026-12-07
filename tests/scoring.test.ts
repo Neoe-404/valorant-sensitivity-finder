@@ -8,6 +8,7 @@ import {
   computeMicroScore,
   computeOverallScore,
   computePenalties,
+  splitHalfFlickDifference,
 } from "../lib/scoring";
 import type {
   FlickTargetRecord,
@@ -106,9 +107,10 @@ describe("scoring: flick", () => {
     expect(result.avgTimeToTarget).toBe(300);
     expect(result.breakdown.speed).toBe(5);
     expect(result.consistency).toBe(0);
-    expect(result.score).toBeCloseTo(4);
-    const legacy = computeFlickScore({ records, targetRadius: 36, durationMs: 10000, method: "hits-only" });
-    expect(legacy.score).toBeCloseTo(73.4);
+    // B4：命中率只计一次——条件分（速度/反应/效率均为满分 100）乘命中率
+    // 0.05 后再归一化：(5×0.22 + 5×0.12 + 5×0.18) / 0.72 ≈ 3.61。
+    // 旧值 4 是旧公式（accuracy 28% + 条件分×命中率，双重计命中率）。
+    expect(result.score).toBeCloseTo(3.61, 2);
   });
 
   it("no hits never earn speed, reaction or consistency points", () => {
@@ -211,14 +213,6 @@ describe("scoring: tracking", () => {
     expect(result.avgError).toBeCloseTo(18, 6);
   });
 
-  it("preserves frame counting and speed matching for a session using old scores", () => {
-    const samples = linearTrack([0, 150, 300], -100);
-    const legacy = computeTrackingScore({ samples, targetRadius: 26, seed: 1, method: "frames" });
-    expect(legacy.coverage).toBe(1 / 3);
-    expect(legacy.avgError).toBe(30);
-    expect(legacy.breakdown.velocityMatching).toBe(100);
-  });
-
   function circleSamples(err: number, count: number): TrackingSample[] {
     const out: TrackingSample[] = [];
     for (let i = 0; i < count; i++) {
@@ -303,16 +297,54 @@ describe("scoring: micro", () => {
 });
 
 describe("overall & penalties", () => {
+  it("split-half: identical halves differ by 0, unstable halves differ a lot", () => {
+    const steady = makeFlick(40, 20);
+    expect(splitHalfFlickDifference(steady, 40, 20000)).toBeCloseTo(0, 6);
+    // 前半全中且快，后半全失手：分差应显著
+    const unstable = makeFlick(40, 20, [
+      ...Array.from({ length: 10 }, () => ({ timeToTarget: 300, reactionTime: 120 })),
+      ...Array.from({ length: 10 }, () => ({ hit: false, reactionTime: 900, timeToTarget: 900 })),
+    ]);
+    expect(splitHalfFlickDifference(unstable, 40, 20000)).toBeGreaterThan(20);
+    // 记录太少无法估计
+    expect(splitHalfFlickDifference(makeFlick(40, 3), 40, 3000)).toBeNull();
+    expect(splitHalfFlickDifference([], 40, 0)).toBeNull();
+  });
+
   it("all zero scores do not earn a consistency bonus", () => {
     expect(computeOverallScore({ flickScore: 0, trackingScore: 0, microScore: 0, penalties: 0 })).toBe(0);
   });
-  it("weights: flick/tracking 30%, micro 25%, consistency 15%", () => {
+  it("weights: flick/tracking 33.53%, micro 27.94%, consistency 5% (Round 7)", () => {
     // 全 100 分、无惩罚 → 100
     const s = computeOverallScore({ flickScore: 100, trackingScore: 100, microScore: 100, penalties: 0 });
     expect(s).toBeCloseTo(100, 6);
-    // 一致性扣分体现：三项差很大
+    // 一致性扣分仍体现，但不再主导：三项差很大
     const uneven = computeOverallScore({ flickScore: 100, trackingScore: 100, microScore: 5, penalties: 0 });
+    expect(uneven).toBeCloseTo(68.48, 1);
     expect(uneven).toBeLessThan(100 * 0.9);
+  });
+
+  it("specialised player is no longer heavily penalised (Round 7, B8)", () => {
+    // 专精型（甩枪/跟枪 100、微调 5）与均衡型（三项均为 68.33）均值相同。
+    // 旧权重（一致性 15%）下专精型 61.32、均衡型 73.08，相差 11.76；
+    // 新权重（一致性 5%）下专精型 68.48、均衡型 69.91，相差仅 1.43。
+    const specialised = computeOverallScore({ flickScore: 100, trackingScore: 100, microScore: 5, penalties: 0 });
+    const balanced = computeOverallScore({ flickScore: 68.33, trackingScore: 68.33, microScore: 68.33, penalties: 0 });
+    expect(specialised).toBeCloseTo(68.48, 1);
+    expect(balanced).toBeCloseTo(69.91, 1);
+    expect(balanced - specialised).toBeLessThan(3);
+    expect(specialised).toBeGreaterThan(61.32);
+  });
+
+  it("consistency still slightly rewards balance at the same mean (Round 7)", () => {
+    // 均值同为 80：均衡型 81.00，轻微不均（90/80/70）80.65——
+    // 一致性 5% 仍保留轻微的“均衡”倾向，但不再决定排名。
+    const balanced = computeOverallScore({ flickScore: 80, trackingScore: 80, microScore: 80, penalties: 0 });
+    const uneven = computeOverallScore({ flickScore: 90, trackingScore: 80, microScore: 70, penalties: 0 });
+    expect(balanced).toBeCloseTo(81, 1);
+    expect(uneven).toBeCloseTo(80.65, 1);
+    expect(balanced).toBeGreaterThan(uneven);
+    expect(balanced - uneven).toBeLessThan(2);
   });
 
   it("overshoot penalty reduces the total", () => {
