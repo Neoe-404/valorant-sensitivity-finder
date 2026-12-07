@@ -1,0 +1,14 @@
+# Dependencies and build output
+node_modules
+.next
+.next-verify
+out
+coverage
+
+# Generated / lock files (do not reformat)
+package-lock.json
+next-env.d.ts
+*.tsbuildinfo
+
+# Static assets are not source code
+public

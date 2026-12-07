@@ -12,6 +12,7 @@ import React, {
 import { usePointerLock } from "@/hooks/usePointerLock";
 import { inputEventTime, useMouseTracking } from "@/hooks/useMouseTracking";
 import { arenaLayout, circleTouchesRect, isArenaPlayable } from "@/lib/arena-geometry";
+import { createProgressNotifier } from "@/lib/progress-notifier";
 import { drawCrosshair, CROSSHAIR_DEFAULTS } from "./VirtualCrosshair";
 import { drawTarget, type SceneTarget } from "./Target";
 
@@ -36,7 +37,7 @@ export interface Scene {
   trail: TrailPoint[];
   /** 命中反馈标记（由测试组件写入，绘制层消费） */
   hitMarks?: HitMark[];
-  /** 测试进度（HUD 轮询） */
+  /** 测试进度（HUD 通过场景进度通知更新，见 subscribeProgress） */
   progress?: { done: number; total: number; label: string };
 }
 
@@ -50,6 +51,9 @@ export interface FrameData {
   /** 本帧虚拟位移（已乘 SensitivityMultiplier） */
   dx: number;
   dy: number;
+  /** 本帧原始鼠标增量（counts，未乘灵敏度倍率）；旧调用方可省略 */
+  rawDx?: number;
+  rawDy?: number;
   /** 画布尺寸 CSS px */
   w: number;
   h: number;
@@ -59,7 +63,8 @@ export interface FrameData {
 
 export interface ActiveTestApi {
   onFrame: (f: FrameData, scene: Scene) => void;
-  onPointerMove?: (x: number, y: number, time: number) => void;
+  /** rawDx/rawDy 为该次移动的原始鼠标增量（counts）；未提供时按虚拟位移推算 */
+  onPointerMove?: (x: number, y: number, time: number, rawDx?: number, rawDy?: number) => void;
   onPointerDown?: (x: number, y: number, scene: Scene, time?: number) => void;
   /** 暂停恢复后丢弃当前目标的部分数据 */
   onReset?: () => void;
@@ -76,12 +81,18 @@ export interface AimContextValue {
   restartRequired: boolean;
   locked: boolean;
   multiplier: number;
+  /** 纵向 px/count（未传 multiplierY 时等于 multiplier） */
+  multiplierY: number;
   crosshairColor: string;
   requestLockAndStart: () => void;
   resume: () => void;
   pause: (reason?: ArenaPauseReason) => void;
   registerActive: (api: ActiveTestApi | null) => void;
+  /** 暂停恢复时丢弃当前场景的未完成数据（目标/轨迹/进度）。 */
+  resetScene: () => void;
   registerOverlay: React.RefCallback<HTMLDivElement>;
+  /** 订阅场景进度标签变化；标签变化时调用监听者，返回取消订阅函数。 */
+  subscribeProgress: (listener: () => void) => () => void;
   getCursor: () => { x: number; y: number };
   readDebug: () => DebugInfo;
   lockedRef: React.MutableRefObject<boolean>;
@@ -97,6 +108,8 @@ export interface DebugInfo {
   virtualX: number;
   virtualY: number;
   multiplier: number;
+  /** 纵向 px/count（已按画布高度换算） */
+  multiplierY: number;
   fps: number;
   phase: ArenaPhase;
   w: number;
@@ -106,9 +119,16 @@ export interface DebugInfo {
 const AimContext = createContext<AimContextValue | null>(null);
 const MAX_FRAME_GAP_MS = 300;
 const OVERLAY_REVEAL_DELAY_MS = 160;
-const CROSSHAIR_CLEARANCE = CROSSHAIR_DEFAULTS.gap + CROSSHAIR_DEFAULTS.length + CROSSHAIR_DEFAULTS.thickness;
+const CROSSHAIR_CLEARANCE =
+  CROSSHAIR_DEFAULTS.gap + CROSSHAIR_DEFAULTS.length + CROSSHAIR_DEFAULTS.thickness;
 
-function moveCursor(cursor: { x: number; y: number }, dx: number, dy: number, w: number, h: number) {
+function moveCursor(
+  cursor: { x: number; y: number },
+  dx: number,
+  dy: number,
+  w: number,
+  h: number,
+) {
   cursor.x = Math.max(0, Math.min(w, cursor.x + dx));
   cursor.y = Math.max(0, Math.min(h, cursor.y + dy));
 }
@@ -121,6 +141,8 @@ export function useAim(): AimContextValue {
 
 export interface AimArenaProps {
   multiplier: number;
+  /** 纵向 px/count；不传则与横向相同（旧行为），由调用方按 screenHeight 计算 */
+  multiplierY?: number;
   referenceWidth: number;
   /** 有高度时固定会话内的计分尺寸，并等比适配窗口。 */
   referenceHeight?: number;
@@ -138,10 +160,20 @@ export interface AimArenaProps {
  * - 运行时用 requestAnimationFrame 采样和绘制，等待或暂停时按需绘制
  * - 窗口失焦 / 指针锁释放 → 自动暂停，避免记录无效数据
  */
-export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshairColor, children, onPhaseChange, beforeStart }: AimArenaProps) {
+export function AimArena({
+  multiplier,
+  multiplierY,
+  referenceWidth,
+  referenceHeight,
+  crosshairColor,
+  children,
+  onPhaseChange,
+  beforeStart,
+}: AimArenaProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { locked, lockedRef, rawInput, requestLock, exitLock, ownsLock } = usePointerLock(containerRef);
+  const { locked, lockedRef, rawInput, requestLock, exitLock, ownsLock } =
+    usePointerLock(containerRef);
   const { pendingRef, handleMove, flush } = useMouseTracking();
 
   const [phase, setPhase] = useState<ArenaPhase>("idle");
@@ -158,7 +190,7 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
       setPhase(p);
       onPhaseChange?.(p);
     },
-    [onPhaseChange]
+    [onPhaseChange],
   );
 
   const cursorRef = useRef({ x: 0, y: 0 });
@@ -171,26 +203,46 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
     y: 0,
     dx: 0,
     dy: 0,
+    rawDx: 0,
+    rawDy: 0,
     w: 0,
     h: 0,
     dpr: 1,
     fps: 60,
   });
   const lastRawRef = useRef({ dx: 0, dy: 0 });
-  const sizeRef = useRef({ ...arenaLayout(0, 0), viewWidth: 0, viewHeight: 0, dpr: 1, pixelRatio: 0 });
+  const sizeRef = useRef({
+    ...arenaLayout(0, 0),
+    viewWidth: 0,
+    viewHeight: 0,
+    dpr: 1,
+    pixelRatio: 0,
+  });
   const measureSizeRef = useRef<(() => void) | null>(null);
   const paintStillRef = useRef<(() => void) | null>(null);
   const lastSampleAtRef = useRef<number | null>(null);
-  const overlaysRef = useRef(new Map<HTMLDivElement, { bounds: DOMRectReadOnly; revealAt: number }>());
+  const overlaysRef = useRef(
+    new Map<HTMLDivElement, { bounds: DOMRectReadOnly; revealAt: number }>(),
+  );
+  // 场景进度通知器：每帧比较进度标签，变化才通知 HUD（替代定时轮询）。
+  // useState 懒初始化只创建一次；渲染期读写 ref 会触发 react-hooks/refs。
+  const [progressNotifier] = useState(() => createProgressNotifier());
+  const subscribeProgress = useCallback(
+    (listener: () => void) => progressNotifier.subscribe(listener),
+    [progressNotifier],
+  );
 
   const registerOverlay = useCallback<React.RefCallback<HTMLDivElement>>((element) => {
     if (!element) return;
     const overlay = { bounds: element.getBoundingClientRect(), revealAt: 0 };
     overlaysRef.current.set(element, overlay);
     // 缓存面板位置。采样帧直接比较几何数据，避免逐帧读取 DOM 布局。
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
-      overlay.bounds = element.getBoundingClientRect();
-    }) : null;
+    const observer =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(() => {
+            overlay.bounds = element.getBoundingClientRect();
+          })
+        : null;
     observer?.observe(element);
     return () => {
       observer?.disconnect();
@@ -202,26 +254,31 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
   const advanceCursor = useCallback(() => {
     const { w, h } = sizeRef.current;
     const raw = flush();
-    const scale = multiplier * w / Math.max(1, referenceWidth);
-    const dx = raw.dx * scale;
-    const dy = raw.dy * scale;
+    // 横向与纵向用各自的 px/count：纵向按垂直视场角换算（16:9 下约
+    // 为横向的 0.82 倍）。此前 dy 复用横向系数，垂直移动被高估约 22%。
+    // referenceHeight 未提供时（旧进度续测），h 即为参考高，纵向比值为 1。
+    const scaleX = (multiplier * w) / Math.max(1, referenceWidth);
+    const scaleY = ((multiplierY ?? multiplier) * h) / Math.max(1, referenceHeight ?? h);
+    const dx = raw.dx * scaleX;
+    const dy = raw.dy * scaleY;
     lastRawRef.current = { dx: raw.dx, dy: raw.dy };
     const cursor = cursorRef.current;
     const onMove = activeRef.current?.onPointerMove;
     if (onMove && raw.samples) {
       for (const sample of raw.samples) {
-        moveCursor(cursor, sample.dx * scale, sample.dy * scale, w, h);
-        onMove(cursor.x, cursor.y, sample.time);
+        moveCursor(cursor, sample.dx * scaleX, sample.dy * scaleY, w, h);
+        onMove(cursor.x, cursor.y, sample.time, sample.dx, sample.dy);
       }
     } else {
       moveCursor(cursor, dx, dy, w, h);
     }
-    return { dx, dy };
-  }, [flush, multiplier, referenceWidth]);
+    return { dx, dy, rawDx: raw.dx, rawDy: raw.dy };
+  }, [flush, multiplier, multiplierY, referenceWidth, referenceHeight]);
 
-  const canSample = useCallback(() =>
-    phaseRef.current === "running" && lockedRef.current && ownsLock(),
-  [lockedRef, ownsLock]);
+  const canSample = useCallback(
+    () => phaseRef.current === "running" && lockedRef.current && ownsLock(),
+    [lockedRef, ownsLock],
+  );
 
   const updateResolution = useCallback(() => {
     if ((window.devicePixelRatio || 1) === sizeRef.current.pixelRatio) return false;
@@ -229,23 +286,26 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
     return true;
   }, []);
 
-  const pause = useCallback((reason?: ArenaPauseReason) => {
-    if (phaseRef.current !== "running") {
-      if (startingRef.current !== null) {
-        startingRef.current = null;
-        exitLock();
+  const pause = useCallback(
+    (reason?: ArenaPauseReason) => {
+      if (phaseRef.current !== "running") {
+        if (startingRef.current !== null) {
+          startingRef.current = null;
+          exitLock();
+        }
+        return;
       }
-      return;
-    }
-    setPauseReason(reason ?? null);
-    setPhaseSafe("paused");
-    lastSampleAtRef.current = null;
-    flush();
-    activeRef.current?.onReset?.();
-    sceneRef.current.trail = [];
-    sceneRef.current.hitMarks = [];
-    exitLock();
-  }, [exitLock, flush, setPhaseSafe]);
+      setPauseReason(reason ?? null);
+      setPhaseSafe("paused");
+      lastSampleAtRef.current = null;
+      flush();
+      activeRef.current?.onReset?.();
+      sceneRef.current.trail = [];
+      sceneRef.current.hitMarks = [];
+      exitLock();
+    },
+    [exitLock, flush, setPhaseSafe],
+  );
 
   // 避免在同一项目里混用不同大小的画布或像素比例。
   useEffect(() => {
@@ -255,12 +315,20 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
     const resize = () => {
       const { width: viewWidth, height: viewHeight } = host.getBoundingClientRect();
       const pixelRatio = window.devicePixelRatio || 1;
-      const layout = arenaLayout(viewWidth, viewHeight, referenceHeight === undefined
-        ? undefined
-        : { w: referenceWidth, h: referenceHeight });
+      const layout = arenaLayout(
+        viewWidth,
+        viewHeight,
+        referenceHeight === undefined ? undefined : { w: referenceWidth, h: referenceHeight },
+      );
       const previous = sizeRef.current;
-      if (previous.viewWidth === viewWidth && previous.viewHeight === viewHeight &&
-        previous.pixelRatio === pixelRatio && previous.w === layout.w && previous.h === layout.h) return;
+      if (
+        previous.viewWidth === viewWidth &&
+        previous.viewHeight === viewHeight &&
+        previous.pixelRatio === pixelRatio &&
+        previous.w === layout.w &&
+        previous.h === layout.h
+      )
+        return;
 
       const measured = previous.pixelRatio > 0;
       if (measured && startingRef.current !== null) pause();
@@ -287,7 +355,8 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
       if (phaseRef.current !== "running") paintStillRef.current?.();
     };
 
-    const resolutionQuery = () => window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    const resolutionQuery = () =>
+      window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
     let resolution = resolutionQuery();
     const onResolutionChange = () => {
       resolution.removeEventListener("change", onResolutionChange);
@@ -347,7 +416,8 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
   // 鼠标事件
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
-      if (e.pointerType === "mouse" && canSample()) handleMove(e, activeRef.current?.onPointerMove !== undefined);
+      if (e.pointerType === "mouse" && canSample())
+        handleMove(e, activeRef.current?.onPointerMove !== undefined);
     };
     const onDown = (e: MouseEvent) => {
       const onClick = activeRef.current?.onPointerDown;
@@ -403,22 +473,33 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
       }
 
       const scene = sceneRef.current;
-      // 轨迹（渐隐）
+      // 轨迹（渐隐）：按透明度分桶批量描边。旧实现每段单独
+      // beginPath+stroke，最多约 100 次描边/帧；同一透明度桶内的
+      // 线段合并到一条路径里一次描边，最多约 6 次（0.28/0.05）。
+      // 透明度随时间单调变化，分桶不会打乱渐隐顺序。
       const trail = scene.trail;
       if (trail.length > 3) {
         ctx.lineCap = "round";
         ctx.lineWidth = 2;
+        let bucket = -1;
         for (let i = 3; i < trail.length; i++) {
           const a = trail[i - 3];
           const b = trail[i - 1];
           const age = (now - b.t) / 1000;
           if (age > 0.6) continue;
-          ctx.strokeStyle = `rgba(82,244,133,${0.28 * (1 - age / 0.6)})`;
-          ctx.beginPath();
+          const alpha = 0.28 * (1 - age / 0.6);
+          const nextBucket = Math.round(alpha / 0.05);
+          if (nextBucket === 0) continue;
+          if (nextBucket !== bucket) {
+            if (bucket >= 0) ctx.stroke();
+            bucket = nextBucket;
+            ctx.strokeStyle = `rgba(82,244,133,${Math.min(bucket * 0.05, 0.28).toFixed(3)})`;
+            ctx.beginPath();
+          }
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
-          ctx.stroke();
         }
+        if (bucket >= 0) ctx.stroke();
       }
 
       // 目标
@@ -442,7 +523,7 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
           const radius = 14 + p * 22;
           ctx.globalAlpha = alpha;
           ctx.lineWidth = 2;
-          ctx.strokeStyle = m.hit ? "#52f485" : "#f43f4e";
+          ctx.strokeStyle = m.hit ? "#52f485" : "#ff4655";
           ctx.beginPath();
           ctx.arc(m.x, m.y, radius, 0, Math.PI * 2);
           ctx.stroke();
@@ -468,7 +549,7 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
         color: crosshairColor || CROSSHAIR_DEFAULTS.color,
       });
     },
-    [crosshairColor]
+    [crosshairColor],
   );
 
   // 只有运行且仍持有指针锁时，才排下一帧。
@@ -493,8 +574,15 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
         if (!running) {
           overlay.revealAt = 0;
         } else if (
-          circleTouchesRect(left + cursor.x * scale, top + cursor.y * scale, CROSSHAIR_CLEARANCE * scale, bounds) ||
-          targets.some(({ x, y, r }) => circleTouchesRect(left + x * scale, top + y * scale, (r + 2) * scale, bounds))
+          circleTouchesRect(
+            left + cursor.x * scale,
+            top + cursor.y * scale,
+            CROSSHAIR_CLEARANCE * scale,
+            bounds,
+          ) ||
+          targets.some(({ x, y, r }) =>
+            circleTouchesRect(left + x * scale, top + y * scale, (r + 2) * scale, bounds),
+          )
         ) {
           overlay.revealAt = now + OVERLAY_REVEAL_DELAY_MS;
         }
@@ -527,7 +615,7 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
 
       const { w, h, dpr } = sizeRef.current;
       lastSampleAtRef.current = now;
-      const { dx, dy } = advanceCursor();
+      const { dx, dy, rawDx, rawDy } = advanceCursor();
       frameRef.current = {
         now,
         dt,
@@ -535,12 +623,17 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
         y: cursorRef.current.y,
         dx,
         dy,
+        rawDx,
+        rawDy,
         w,
         h,
         dpr,
         fps,
       };
       activeRef.current?.onFrame(frameRef.current, sceneRef.current);
+      // 进度只在场景的 onFrame 里写入；标签变化才通知 HUD，避免
+      // TopHud 每 250ms 轮询 setState 导致整棵测试树 4 次/秒重渲染。
+      progressNotifier.notifyIfChanged(sceneRef.current.progress?.label ?? "");
 
       if (canSample()) {
         paint(now, true);
@@ -554,14 +647,19 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
       if (raf !== null) cancelAnimationFrame(raf);
       paintStillRef.current = null;
     };
-  }, [advanceCursor, canSample, draw, locked, pause, phase, updateResolution]);
+  }, [advanceCursor, canSample, draw, locked, pause, phase, progressNotifier, updateResolution]);
 
   const requestLockAndStart = useCallback(() => {
     const canStart = () => {
       const rect = containerRef.current?.getBoundingClientRect();
       const { viewWidth, viewHeight, pixelRatio } = sizeRef.current;
-      return !restartRequiredRef.current && rect?.width === viewWidth && rect.height === viewHeight &&
-        pixelRatio === (window.devicePixelRatio || 1) && isArenaPlayable(viewWidth, viewHeight);
+      return (
+        !restartRequiredRef.current &&
+        rect?.width === viewWidth &&
+        rect.height === viewHeight &&
+        pixelRatio === (window.devicePixelRatio || 1) &&
+        isArenaPlayable(viewWidth, viewHeight)
+      );
     };
     if (startingRef.current !== null) return;
     measureSizeRef.current?.();
@@ -593,11 +691,25 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
 
   const resume = requestLockAndStart;
 
-  const registerActive = useCallback((api: ActiveTestApi | null) => {
-    activeRef.current = api;
-    if (!api) {
-      sceneRef.current = { targets: [], trail: [] };
-    }
+  const registerActive = useCallback(
+    (api: ActiveTestApi | null) => {
+      activeRef.current = api;
+      if (!api) {
+        sceneRef.current = { targets: [], trail: [] };
+        progressNotifier.reset();
+      }
+    },
+    [progressNotifier],
+  );
+
+  // 场景对象由 AimArena 持有，测试组件通过此方法重置：直接改写 context
+  // 里的 sceneRef 会触发 react-hooks/immutability，且改动与 HUD 进度通知
+  // 的归属不一致。统一清空目标/轨迹/进度（此前各场景只清其中一部分，
+  // 暂停恢复后残留的轨迹/进度本就会在下一帧被覆盖）。
+  const resetScene = useCallback(() => {
+    sceneRef.current.targets = [];
+    sceneRef.current.trail = [];
+    sceneRef.current.progress = undefined;
   }, []);
 
   const getCursor = useCallback(() => ({ ...cursorRef.current }), []);
@@ -607,13 +719,16 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
       rawDy: lastRawRef.current.dy,
       virtualX: Math.round(cursorRef.current.x * 10) / 10,
       virtualY: Math.round(cursorRef.current.y * 10) / 10,
-      multiplier: multiplier * sizeRef.current.w / Math.max(1, referenceWidth),
+      multiplier: (multiplier * sizeRef.current.w) / Math.max(1, referenceWidth),
+      multiplierY:
+        ((multiplierY ?? multiplier) * sizeRef.current.h) /
+        Math.max(1, referenceHeight ?? sizeRef.current.h),
       fps: frameRef.current.fps,
       phase: phaseRef.current,
       w: sizeRef.current.w,
       h: sizeRef.current.h,
     }),
-    [multiplier, referenceWidth]
+    [multiplier, multiplierY, referenceWidth, referenceHeight],
   );
 
   const value = useMemo<AimContextValue>(
@@ -624,12 +739,15 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
       restartRequired,
       locked,
       multiplier,
+      multiplierY: multiplierY ?? multiplier,
       crosshairColor: crosshairColor || CROSSHAIR_DEFAULTS.color,
       requestLockAndStart,
       resume,
       pause,
       registerActive,
+      resetScene,
       registerOverlay,
+      subscribeProgress,
       getCursor,
       readDebug,
       lockedRef,
@@ -638,7 +756,27 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
       frameRef,
       pendingRef,
     }),
-    [phase, arenaSize, pauseReason, restartRequired, locked, multiplier, crosshairColor, requestLockAndStart, resume, pause, registerActive, registerOverlay, getCursor, readDebug, lockedRef, pendingRef]
+    [
+      phase,
+      arenaSize,
+      pauseReason,
+      restartRequired,
+      locked,
+      multiplier,
+      multiplierY,
+      crosshairColor,
+      requestLockAndStart,
+      resume,
+      pause,
+      registerActive,
+      resetScene,
+      registerOverlay,
+      subscribeProgress,
+      getCursor,
+      readDebug,
+      lockedRef,
+      pendingRef,
+    ],
   );
 
   return (
@@ -651,7 +789,7 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
         <canvas ref={canvasRef} className="absolute" aria-label="瞄准测试区域" />
         {lockError ? (
           <div className="pointer-events-none absolute inset-x-0 top-24 z-[80] flex justify-center px-4">
-            <div className="max-w-md rounded-xl border border-warn/50 bg-black/85 px-5 py-4 text-center text-sm text-warn shadow-2xl backdrop-blur-sm">
+            <div className="max-w-md rounded-[2px] border border-warn/50 bg-black/85 px-5 py-4 text-center text-sm text-warn shadow-2xl backdrop-blur-sm">
               <div className="font-semibold">指针锁定失败，测试尚未开始</div>
               <p className="mt-1.5 text-xs leading-relaxed text-warn/90">
                 若刚按过 Esc，浏览器会短暂限制重新锁定，请等待约 1 秒后再点击「开始」。
@@ -661,7 +799,10 @@ export function AimArena({ multiplier, referenceWidth, referenceHeight, crosshai
           </div>
         ) : locked && !rawInput ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-6 z-[80] flex justify-center px-4">
-            <div ref={registerOverlay} className="rounded-lg border border-warn/50 bg-black/80 px-4 py-2 text-center text-xs text-warn shadow-xl">
+            <div
+              ref={registerOverlay}
+              className="rounded-[2px] border border-warn/50 bg-black/80 px-4 py-2 text-center text-xs text-warn shadow-xl"
+            >
               当前使用普通鼠标锁定，系统指针加速可能影响手感与结果准确性。
             </div>
           </div>

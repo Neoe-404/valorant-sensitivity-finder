@@ -3,9 +3,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { clearHistory, deleteHistoryRecord, historyBackup, importHistoryFile, loadHistory, MAX_HISTORY_FILE_BYTES } from "@/lib/storage";
+import {
+  clearHistory,
+  deleteHistoryRecord,
+  historyBackup,
+  importHistoryFile,
+  loadHistory,
+  MAX_HISTORY_FILE_BYTES,
+} from "@/lib/storage";
 import { analyzeResult } from "@/lib/analysis-engine";
+import { AB_VERDICT_LABELS } from "@/lib/ab-verification";
 import { JsonDownloadButton } from "@/components/results/JsonDownloadButton";
+import { ConfirmDialog } from "@/components/layout/ConfirmDialog";
 import { History as HistoryIcon, Trash2, ChevronRight, FlaskConical, Upload } from "lucide-react";
 import type { HistoryRecord } from "@/types";
 
@@ -23,8 +32,10 @@ const HistoryChart = dynamic(
   () => import("@/components/results/HistoryChart").then((m) => m.HistoryChart),
   {
     ssr: false,
-    loading: () => <div className="h-64 w-full animate-pulse rounded-lg border border-line bg-panel" />,
-  }
+    loading: () => (
+      <div className="h-64 w-full animate-pulse rounded-[2px] border border-line bg-panel" />
+    ),
+  },
 );
 
 export default function HistoryPage() {
@@ -34,6 +45,9 @@ export default function HistoryPage() {
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importNotice, setImportNotice] = useState<{ message: string; id?: string } | null>(null);
+  // Pending delete/clear confirmations (in-app dialog instead of window.confirm).
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [clearPending, setClearPending] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -44,7 +58,7 @@ export default function HistoryPage() {
   const refresh = useCallback(() => {
     const updated = loadHistory();
     setRecords(updated);
-    setSelected((id) => updated.some((record) => record.id === id) ? id : null);
+    setSelected((id) => (updated.some((record) => record.id === id) ? id : null));
     setImportNotice(null);
   }, []);
 
@@ -57,17 +71,23 @@ export default function HistoryPage() {
     return () => window.removeEventListener("storage", onStorage);
   }, [refresh]);
 
-  const onDelete = (id: string) => {
-    if (!window.confirm("确定删除这条记录？此操作不可恢复。")) return;
-    setError(deleteHistoryRecord(id) === null ? "删除未能完成，请检查浏览器存储后重试。" : null);
+  const onDelete = (id: string) => setDeleteTarget(id);
+
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    setError(
+      deleteHistoryRecord(deleteTarget) === null ? "删除未能完成，请检查浏览器存储后重试。" : null,
+    );
+    setDeleteTarget(null);
     refresh();
   };
 
-  const onClear = () => {
-    if (window.confirm("确定清空全部历史记录？此操作不可恢复。")) {
-      setError(clearHistory() === null ? "清空未能完成，请检查浏览器存储后重试。" : null);
-      refresh();
-    }
+  const onClear = () => setClearPending(true);
+
+  const confirmClear = () => {
+    setError(clearHistory() === null ? "清空未能完成，请检查浏览器存储后重试。" : null);
+    setClearPending(false);
+    refresh();
   };
 
   const onImport = async (file: File) => {
@@ -83,7 +103,10 @@ export default function HistoryPage() {
       if ("id" in outcome) {
         setRecords(loadHistory());
         setSelected(outcome.id);
-        setImportNotice({ id: outcome.id, message: outcome.status === "duplicate" ? "这次测试已在历史中。" : "已导入测试结果。" });
+        setImportNotice({
+          id: outcome.id,
+          message: outcome.status === "duplicate" ? "这次测试已在历史中。" : "已导入测试结果。",
+        });
       } else if (outcome.status === "restored") {
         setRecords(loadHistory());
         setImportNotice({
@@ -105,8 +128,13 @@ export default function HistoryPage() {
     <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
       <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">测试历史</h1>
-          <p className="mt-2 text-sm text-dim">每次测试的推荐灵敏度趋势。数据仅保存在本机浏览器。</p>
+          <p className="eyebrow">History · 全部记录</p>
+          <h1 className="mt-2 font-display text-4xl font-semibold uppercase tracking-wide sm:text-5xl">
+            测试历史
+          </h1>
+          <p className="mt-2 text-sm text-dim">
+            每次测试的推荐灵敏度趋势。数据仅保存在本机浏览器。
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <input
@@ -131,7 +159,11 @@ export default function HistoryPage() {
           </button>
           {records.length > 0 ? (
             <>
-              <JsonDownloadButton label="备份历史" filename="sensitivity-history-v1.json" data={historyBackup(records)} />
+              <JsonDownloadButton
+                label="备份历史"
+                filename="sensitivity-history-v1.json"
+                data={historyBackup(records)}
+              />
               <button
                 className="text-xs text-dim underline-offset-4 transition hover:text-accent hover:underline"
                 onClick={onClear}
@@ -143,29 +175,46 @@ export default function HistoryPage() {
         </div>
       </header>
 
-      {error ? <p role="alert" className="mb-4 text-sm text-warn">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="mb-4 text-sm text-warn">
+          {error}
+        </p>
+      ) : null}
       {importNotice ? (
         <p role="status" className="mb-4 text-sm text-fg">
           {importNotice.message}{" "}
           {importNotice.id ? (
-            <Link className="text-accent underline underline-offset-4" href={`/results?id=${importNotice.id}`}>查看结果</Link>
+            <Link
+              className="text-accent underline underline-offset-4"
+              href={`/results?id=${importNotice.id}`}
+            >
+              查看结果
+            </Link>
           ) : null}
         </p>
       ) : null}
       {!mounted ? (
-        <div className="h-64 animate-pulse rounded-xl border border-line bg-panel" />
+        <div className="h-64 animate-pulse rounded-[2px] border border-line bg-panel" />
       ) : records.length === 0 ? (
-        <div className="panel flex min-h-[40vh] flex-col items-center justify-center text-center">
-          <FlaskConical size={36} className="mb-4 text-dim" />
-          <p className="font-semibold">暂无历史记录</p>
+        <div className="panel-featured flex min-h-[40vh] flex-col items-center justify-center p-8 text-center">
+          <span className="mb-5 grid h-16 w-16 -skew-x-6 place-items-center bg-accent/15 text-accent">
+            <span className="skew-x-6">
+              <FlaskConical size={28} />
+            </span>
+          </span>
+          <p className="font-display text-2xl font-semibold uppercase tracking-wide">
+            暂无历史记录
+          </p>
           <p className="mt-1 text-sm text-dim">完成一次灵敏度测试后，结果会自动保存在这里。</p>
-          <Link href="/test" className="btn-primary mt-6">开始第一次测试</Link>
+          <Link href="/test" className="btn-primary mt-6">
+            开始第一次测试
+          </Link>
         </div>
       ) : (
         <>
           {/* 趋势图 */}
-          <section className="panel p-6">
-            <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold">
+          <section className="panel-featured p-6">
+            <h2 className="mb-4 flex items-center gap-2 font-display text-2xl font-semibold uppercase tracking-wide">
               <HistoryIcon size={18} className="text-accent" />
               测试趋势
             </h2>
@@ -189,12 +238,16 @@ export default function HistoryPage() {
                       type="button"
                       aria-controls="history-record-details"
                       aria-expanded={selected === r.id}
-                      className="col-start-1 row-start-1 flex min-w-0 items-center gap-3 rounded-md px-2 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-accent"
-                      onClick={() => setSelected((id) => id === r.id ? null : r.id)}
+                      className="col-start-1 row-start-1 flex min-w-0 items-center gap-3 rounded-[2px] px-2 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-accent"
+                      onClick={() => setSelected((id) => (id === r.id ? null : r.id))}
                     >
-                      <span className="shrink-0 rounded-md border border-line bg-panel-2 px-2.5 py-1.5 text-center">
-                        <span className="block font-mono text-lg font-bold text-accent">{r.recommendedSensitivity.toFixed(3)}</span>
-                        <span className="block text-[10px] text-dim">eDPI {Math.round(r.snapshot.recommendation.eDpi)}</span>
+                      <span className="shrink-0 rounded-[2px] border border-line bg-panel-2 px-2.5 py-1.5 text-center">
+                        <span className="block font-mono text-lg font-bold text-accent">
+                          {r.recommendedSensitivity.toFixed(3)}
+                        </span>
+                        <span className="block text-xs text-dim">
+                          eDPI {Math.round(r.snapshot.recommendation.eDpi)}
+                        </span>
                       </span>
                       <span className="min-w-0 flex-1">
                         <time dateTime={r.date} className="block text-sm font-medium text-fg">
@@ -211,20 +264,31 @@ export default function HistoryPage() {
                                   : "text-accent"
                             }
                           >
-                            {r.snapshot.recommendation.confidenceLabel} {r.snapshot.recommendation.confidence}%
+                            {r.snapshot.recommendation.confidenceLabel}{" "}
+                            {r.snapshot.recommendation.confidence}%
                           </span>
+                          {r.snapshot.abVerification ? (
+                            <> · 盲测：{AB_VERDICT_LABELS[r.snapshot.abVerification.verdict]}</>
+                          ) : null}
                         </span>
                       </span>
-                      <ChevronRight size={16} aria-hidden="true" className={`shrink-0 text-dim transition ${selected === r.id ? "rotate-90" : ""}`} />
+                      <ChevronRight
+                        size={16}
+                        aria-hidden="true"
+                        className={`shrink-0 text-dim transition ${selected === r.id ? "rotate-90" : ""}`}
+                      />
                     </button>
                     {selected === r.id ? (
-                      <Link href={`/results?id=${r.id}`} className="col-start-1 row-start-2 mx-2 mb-3 w-fit rounded text-sm text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent">
+                      <Link
+                        href={`/results?id=${r.id}`}
+                        className="col-start-1 row-start-2 mx-2 mb-3 w-fit rounded text-sm text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
+                      >
                         查看完整结果
                       </Link>
                     ) : null}
                     <button
                       type="button"
-                      className="col-start-2 row-start-1 grid h-8 w-8 place-items-center rounded-md text-dim opacity-60 transition hover:bg-accent/10 hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
+                      className="col-start-2 row-start-1 grid h-8 w-8 place-items-center rounded-[2px] text-dim opacity-60 transition hover:bg-accent/10 hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
                       title="删除"
                       aria-label="删除该记录"
                       onClick={() => onDelete(r.id)}
@@ -236,20 +300,23 @@ export default function HistoryPage() {
             </ul>
 
             {/* 详情 */}
-            <div id="history-record-details" className="panel p-5">
+            <div
+              id="history-record-details"
+              className="panel p-5 lg:sticky lg:top-20 lg:self-start"
+            >
               <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-dim">详情</h2>
               {!selectedRec ? (
                 <p className="text-sm text-dim">选择一条记录查看详情。</p>
               ) : (
                 <div className="space-y-4">
                   <div>
-                    <div className="text-[11px] uppercase tracking-widest text-dim">推荐灵敏度</div>
+                    <div className="text-xs uppercase tracking-widest text-dim">推荐灵敏度</div>
                     <div className="mt-1 font-mono text-3xl font-bold text-accent">
                       {selectedRec.recommendedSensitivity.toFixed(3)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] uppercase tracking-widest text-dim">推荐区间</div>
+                    <div className="text-xs uppercase tracking-widest text-dim">推荐区间</div>
                     <div className="mt-1 font-mono text-sm text-fg">
                       {selectedRec.snapshot.recommendation.rangeMin.toFixed(3)} ~{" "}
                       {selectedRec.snapshot.recommendation.rangeMax.toFixed(3)}
@@ -257,34 +324,38 @@ export default function HistoryPage() {
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-sm">
                     <div>
-                      <div className="text-[11px] uppercase tracking-widest text-dim">DPI</div>
-                      <div className="mt-0.5 font-mono text-fg">{selectedRec.snapshot.settings.dpi}</div>
+                      <div className="text-xs uppercase tracking-widest text-dim">DPI</div>
+                      <div className="mt-0.5 font-mono text-fg">
+                        {selectedRec.snapshot.settings.dpi}
+                      </div>
                     </div>
                     <div>
-                      <div className="text-[11px] uppercase tracking-widest text-dim">eDPI</div>
+                      <div className="text-xs uppercase tracking-widest text-dim">eDPI</div>
                       <div className="mt-0.5 font-mono text-fg">
                         {Math.round(selectedRec.snapshot.recommendation.eDpi)}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[11px] uppercase tracking-widest text-dim">模式</div>
+                      <div className="text-xs uppercase tracking-widest text-dim">模式</div>
                       <div className="mt-0.5 text-fg">
                         {selectedRec.snapshot.settings.mode === "standard" ? "标准" : "快速"}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[11px] uppercase tracking-widest text-dim">轮数</div>
+                      <div className="text-xs uppercase tracking-widest text-dim">轮数</div>
                       <div className="mt-0.5 text-fg">{selectedRec.rounds}</div>
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] uppercase tracking-widest text-dim">问题分析</div>
+                    <div className="text-xs uppercase tracking-widest text-dim">问题分析</div>
                     <ul className="mt-2 space-y-1.5">
-                      {analyzeResult(selectedRec.snapshot).analysis.slice(0, 3).map((a, i) => (
-                        <li key={i} className="text-xs text-dim">
-                          · {a.title}
-                        </li>
-                      ))}
+                      {analyzeResult(selectedRec.snapshot)
+                        .analysis.slice(0, 3)
+                        .map((a, i) => (
+                          <li key={i} className="text-xs text-dim">
+                            · {a.title}
+                          </li>
+                        ))}
                     </ul>
                   </div>
                 </div>
@@ -293,6 +364,22 @@ export default function HistoryPage() {
           </section>
         </>
       )}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="删除这条记录？"
+        message="确定删除这条记录？此操作不可恢复。"
+        confirmLabel="删除"
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+      <ConfirmDialog
+        open={clearPending}
+        title="清空全部历史？"
+        message="确定清空全部历史记录？此操作不可恢复。"
+        confirmLabel="清空全部"
+        onConfirm={confirmClear}
+        onCancel={() => setClearPending(false)}
+      />
     </main>
   );
 }

@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAim } from "@/components/aim/AimArena";
+import { useAim, type DebugInfo } from "@/components/aim/AimArena";
 
 /**
  * 开发调试面板：?debug=true 开启。
  * 显示原始/虚拟鼠标增量、虚拟坐标、倍率、FPS 等。
  */
 export function DebugPanel() {
-  const aim = useAim();
+  const { registerOverlay, readDebug, phase } = useAim();
   const [enabled, setEnabled] = useState(false);
-  const [d, setD] = useState(aim.readDebug());
+  // 初始值不在渲染期读 readDebug（它会读 ref，触发 react-hooks/refs）；
+  // 面板只在 enabled 后展示，首个值由下面的 effect 写入。
+  const [d, setD] = useState<DebugInfo | null>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -20,11 +22,14 @@ export function DebugPanel() {
 
   useEffect(() => {
     if (!enabled) return;
-    const id = window.setInterval(() => setD(aim.readDebug()), 200);
+    // 暂停时只读一次最新值（面板的 Phase 行保持准确），不继续轮询。
+    setD(readDebug());
+    if (phase !== "running") return;
+    const id = window.setInterval(() => setD(readDebug()), 200);
     return () => window.clearInterval(id);
-  }, [enabled, aim]);
+  }, [enabled, phase, readDebug]);
 
-  if (!enabled) return null;
+  if (!enabled || !d) return null;
 
   const rows: [string, string][] = [
     ["movementX", String(d.rawDx)],
@@ -32,14 +37,18 @@ export function DebugPanel() {
     ["virtualX", d.virtualX.toFixed(1)],
     ["virtualY", d.virtualY.toFixed(1)],
     ["Scale", `${d.multiplier.toFixed(4)} px/cnt`],
+    ["Scale Y", `${d.multiplierY.toFixed(4)} px/cnt`],
     ["FPS", String(d.fps)],
     ["Phase", d.phase],
     ["Canvas", `${Math.round(d.w)}×${Math.round(d.h)}`],
   ];
 
   return (
-    <div ref={aim.registerOverlay} className="pointer-events-none fixed bottom-4 right-4 z-[70] w-52 rounded-lg border border-line bg-black/80 p-3 font-mono text-[11px] text-green-400 shadow-2xl">
-      <div className="mb-2 border-b border-line pb-1 text-[10px] uppercase tracking-widest text-dim">
+    <div
+      ref={registerOverlay}
+      className="pointer-events-none fixed bottom-4 right-4 z-[70] w-52 rounded-[2px] border border-line bg-black/80 p-3 font-mono text-xs text-green-400 shadow-2xl"
+    >
+      <div className="mb-2 border-b border-line pb-1 text-xs uppercase tracking-widest text-dim">
         Debug
       </div>
       {rows.map(([k, v]) => (
