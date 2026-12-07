@@ -30,7 +30,13 @@ export function HistoryChart({ records }: HistoryChartProps) {
     .map(({ id, date, snapshot }) => {
       const { dpi } = snapshot.settings;
       const { sensitivity } = snapshot.recommendation;
-      return { id, date: new Date(date), dpi, sensitivity, eDpi: Math.round(eDpi(dpi, sensitivity)) };
+      return {
+        id,
+        date: new Date(date),
+        dpi,
+        sensitivity,
+        eDpi: Math.round(eDpi(dpi, sensitivity)),
+      };
     });
 
   if (data.length === 0) {
@@ -39,18 +45,22 @@ export function HistoryChart({ records }: HistoryChartProps) {
 
   const points = new Map(data.map((point) => [point.id, point]));
   const latest = data[data.length - 1][mode];
-  const formatValue = (value: number) => mode === "eDpi" ? value.toFixed(0) : value.toFixed(3);
+  const formatValue = (value: number) => (mode === "eDpi" ? value.toFixed(0) : value.toFixed(3));
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div role="group" aria-label="趋势指标" className="inline-flex rounded-lg border border-line bg-panel-2 p-1">
+        <div
+          role="group"
+          aria-label="趋势指标"
+          className="inline-flex rounded-[2px] border border-line bg-panel-2 p-1"
+        >
           {(Object.keys(trendModes) as TrendMode[]).map((option) => (
             <button
               key={option}
               type="button"
               aria-pressed={mode === option}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`rounded-[2px] px-3 py-1.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-accent ${
                 mode === option ? "bg-accent/15 text-accent-2" : "text-dim hover:text-fg"
               }`}
               onClick={() => setMode(option)}
@@ -60,16 +70,18 @@ export function HistoryChart({ records }: HistoryChartProps) {
           ))}
         </div>
         <p className="text-xs text-dim">
-          {mode === "eDpi" ? "eDPI = DPI × 游戏内灵敏度，可对比不同 DPI 的记录。" : "显示每次推荐的游戏内设置值。"}
+          {mode === "eDpi"
+            ? "eDPI = DPI × 游戏内灵敏度，可对比不同 DPI 的记录。"
+            : "显示每次推荐的游戏内设置值。"}
         </p>
       </div>
       <div className="h-64 w-full" role="group" aria-label={`${trendModes[mode]}趋势图`}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 12, right: 16, bottom: 4, left: -4 }}>
-            <CartesianGrid stroke="#232b36" strokeDasharray="3 3" />
+            <CartesianGrid stroke="#2a3641" strokeDasharray="3 3" />
             <XAxis
               dataKey="id"
-              stroke="#8b95a3"
+              stroke="#9aa6b1"
               fontSize={11}
               tickLine={false}
               minTickGap={14}
@@ -79,7 +91,7 @@ export function HistoryChart({ records }: HistoryChartProps) {
               }}
             />
             <YAxis
-              stroke="#8b95a3"
+              stroke="#9aa6b1"
               fontSize={11}
               tickLine={false}
               domain={["auto", "auto"]}
@@ -88,12 +100,12 @@ export function HistoryChart({ records }: HistoryChartProps) {
             />
             <Tooltip
               contentStyle={{
-                background: "#10151c",
-                border: "1px solid #232b36",
+                background: "#1a242e",
+                border: "1px solid #2a3641",
                 borderRadius: 8,
                 fontSize: 12,
               }}
-              labelStyle={{ color: "#8b95a3" }}
+              labelStyle={{ color: "#9aa6b1" }}
               labelFormatter={(id) => {
                 const point = points.get(String(id));
                 return point ? (
@@ -106,13 +118,13 @@ export function HistoryChart({ records }: HistoryChartProps) {
               }}
               formatter={(value) => [formatValue(Number(value)), trendModes[mode]]}
             />
-            <ReferenceLine y={latest} stroke="#f43f4e" strokeDasharray="4 4" />
+            <ReferenceLine y={latest} stroke="#ff4655" strokeDasharray="4 4" />
             <Line
               type="linear"
               dataKey={mode}
-              stroke="#f43f4e"
+              stroke="#ff4655"
               strokeWidth={2.5}
-              dot={{ r: 4, fill: "#f43f4e", stroke: "#0b0f14", strokeWidth: 2 }}
+              dot={{ r: 4, fill: "#ff4655", stroke: "#0f1923", strokeWidth: 2 }}
               activeDot={{ r: 6 }}
             />
           </LineChart>
