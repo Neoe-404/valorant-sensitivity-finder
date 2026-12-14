@@ -197,10 +197,8 @@ export default function HistoryPage() {
         <div className="h-64 animate-pulse rounded-[2px] border border-line bg-panel" />
       ) : records.length === 0 ? (
         <div className="panel-featured flex min-h-[40vh] flex-col items-center justify-center p-8 text-center">
-          <span className="mb-5 grid h-16 w-16 -skew-x-6 place-items-center bg-accent/15 text-accent">
-            <span className="skew-x-6">
-              <FlaskConical size={28} />
-            </span>
+          <span className="mb-5 grid h-16 w-16 place-items-center border border-accent/50 text-accent">
+            <FlaskConical size={28} />
           </span>
           <p className="font-display text-2xl font-semibold uppercase tracking-wide">
             暂无历史记录
@@ -230,7 +228,7 @@ export default function HistoryPage() {
                 .map((r) => (
                   <li
                     key={r.id}
-                    className={`group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-2 transition ${
+                    className={`row-shift group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 border-l-[3px] border-l-accent/70 px-2 ${
                       selected === r.id ? "bg-accent/5" : "hover:bg-panel-2"
                     }`}
                   >
@@ -241,7 +239,7 @@ export default function HistoryPage() {
                       className="col-start-1 row-start-1 flex min-w-0 items-center gap-3 rounded-[2px] px-2 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-accent"
                       onClick={() => setSelected((id) => (id === r.id ? null : r.id))}
                     >
-                      <span className="shrink-0 rounded-[2px] border border-line bg-panel-2 px-2.5 py-1.5 text-center">
+                      <span className="shrink-0 bg-capsule px-2.5 py-1.5 text-center">
                         <span className="block font-mono text-lg font-bold text-accent">
                           {r.recommendedSensitivity.toFixed(3)}
                         </span>

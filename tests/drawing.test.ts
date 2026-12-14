@@ -9,6 +9,9 @@ function mockCtx() {
     restore: vi.fn(),
     beginPath: vi.fn(),
     arc: vi.fn(),
+    ellipse: vi.fn(),
+    closePath: vi.fn(),
+    createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     fill: vi.fn(),
     stroke: vi.fn(),
     moveTo: vi.fn(),
@@ -17,7 +20,7 @@ function mockCtx() {
     rotate: vi.fn(),
     drawImage: vi.fn(),
     set strokeStyle(_v: string) {},
-    set fillStyle(_v: string) {},
+    set fillStyle(_v: string | CanvasGradient) {},
     set lineWidth(_v: number) {},
     set shadowColor(_v: string) {},
     set shadowBlur(_v: number) {},
@@ -55,7 +58,7 @@ describe("canvas drawing fallback (no DOM, no sprite)", () => {
     drawTarget(ctx, { ...target("flick"), born: 900 }, 1000);
     // 出生 100ms：scale = 0.5 + 0.5×(0.1/0.22) ≈ 0.727，半径 ≈ 26.2
     const radii = (ctx.arc as unknown as { mock: { calls: unknown[][] } }).mock.calls.map(
-      (call) => call[2]
+      (call) => call[2],
     );
     expect(radii).toContainEqual(expect.closeTo(36 * (0.5 + 0.5 * (0.1 / 0.22)), 1));
   });

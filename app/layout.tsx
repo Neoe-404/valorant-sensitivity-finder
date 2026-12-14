@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Oswald } from "next/font/google";
 import "./globals.css";
 import { Navbar } from "@/components/layout/Navbar";
+import { StatusBar } from "@/components/layout/StatusBar";
 
 // Display / body / mono, self-hosted by next/font at build time — no
 // runtime font CDN, so the CSP (font-src 'self') still holds.
@@ -95,6 +96,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </noscript>
         <Navbar />
         {children}
+        <StatusBar />
       </body>
     </html>
   );

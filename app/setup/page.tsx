@@ -105,7 +105,7 @@ function SetupForm({ retestId }: { retestId: string | null }) {
   );
 
   return (
-    <main className="mx-auto max-w-2xl px-4 py-14 sm:px-6">
+    <main className="mx-auto max-w-3xl px-4 py-14 sm:px-6">
       <Stepper current="setup" />
       <header className="mb-10 mt-8">
         <p className="eyebrow">Step 01 · Setup</p>
@@ -145,6 +145,31 @@ function SetupForm({ retestId }: { retestId: string | null }) {
         </div>
       )}
 
+      <div className="mb-4 flex flex-wrap gap-2" aria-label="当前鼠标参数">
+        <span className="profile-chip">
+          <span className="k">DPI</span>
+          <span className="v">{form.dpi || "—"}</span>
+        </span>
+        <span className="profile-chip">
+          <span className="k">Sens</span>
+          <span className="v">{form.baseSensitivity ? form.baseSensitivity.toFixed(3) : "—"}</span>
+        </span>
+        <span className="profile-chip">
+          <span className="k">Game</span>
+          <span className="v">VALORANT</span>
+        </span>
+        <span className="profile-chip">
+          <span className="k">cm/360</span>
+          <span className="v">{currentCm360 > 0 ? currentCm360.toFixed(1) : "—"}</span>
+        </span>
+      </div>
+      <p className="mb-6 text-sm text-dim">
+        在无畏契约、{form.dpi || "—"} DPI、灵敏度{" "}
+        {form.baseSensitivity ? form.baseSensitivity.toFixed(3) : "—"}
+        {currentCm360 > 0 ? `（${currentCm360.toFixed(1)} cm/360°）` : ""}
+        下测试，派生读数与游戏内一致。
+      </p>
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -162,7 +187,7 @@ function SetupForm({ retestId }: { retestId: string | null }) {
               id="dpi"
               type="number"
               inputMode="numeric"
-              className={`input font-mono ${dpiError ? "border-accent" : ""}`}
+              className={`input py-4 font-mono text-2xl font-bold ${dpiError ? "border-accent" : ""}`}
               value={dpiText}
               aria-invalid={dpiError ? true : undefined}
               aria-describedby={dpiError ? "dpi-error" : undefined}
@@ -191,7 +216,7 @@ function SetupForm({ retestId }: { retestId: string | null }) {
               min={MIN_SENS}
               max={MAX_SENS}
               inputMode="decimal"
-              className={`input font-mono ${sensError ? "border-accent" : ""}`}
+              className={`input py-4 font-mono text-2xl font-bold ${sensError ? "border-accent" : ""}`}
               value={sensText}
               aria-invalid={sensError ? true : undefined}
               aria-describedby={sensError ? "sens-error" : undefined}
@@ -212,7 +237,7 @@ function SetupForm({ retestId }: { retestId: string | null }) {
         </div>
 
         {/* eDPI 结果 */}
-        <div className="flex items-center justify-between rounded-[2px] border border-accent/40 bg-accent/5 p-5">
+        <div className="flex items-center justify-between border border-line bg-panel-2 p-5">
           <div>
             <div className="eyebrow">eDPI = DPI × Sensitivity</div>
             <div className="mt-1 text-xs text-dim">你的有效灵敏度，换 DPI 也能对照</div>
@@ -223,8 +248,8 @@ function SetupForm({ retestId }: { retestId: string | null }) {
         </div>
 
         {/* 真实手感换算预览 */}
-        <div className="rounded-[2px] border border-good/30 bg-good/5 p-5 text-sm">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-widest text-good">
+        <div className="border border-line bg-panel-2 p-5 text-sm">
+          <div className="eyebrow flex items-center gap-2">
             <Crosshair size={13} />
             虚拟准星手感预估
           </div>
@@ -271,7 +296,7 @@ function SetupForm({ retestId }: { retestId: string | null }) {
               >
                 {form.mode === m.value ? (
                   <span
-                    className="absolute right-3 top-3 grid h-5 w-5 place-items-center rounded-full bg-accent text-white"
+                    className="absolute right-3 top-3 grid h-5 w-5 place-items-center bg-accent text-white"
                     aria-hidden="true"
                   >
                     <Check size={12} />
@@ -301,7 +326,7 @@ function SetupForm({ retestId }: { retestId: string | null }) {
                   aria-label={`crosshair color ${c}`}
                   aria-pressed={active}
                   onClick={() => set("crosshairColor", c)}
-                  className={`relative grid h-10 w-10 place-items-center rounded-full border-2 transition duration-150 ${
+                  className={`relative grid h-10 w-10 place-items-center border-2 transition duration-150 ${
                     active
                       ? "scale-110 border-accent ring-2 ring-accent/40"
                       : "border-transparent hover:scale-105"

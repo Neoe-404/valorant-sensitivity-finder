@@ -37,12 +37,16 @@ export function PauseOverlay({
   const retry = aim.pauseReason ? RETRY_PROMPTS[aim.pauseReason] : null;
 
   return (
-    <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/70 backdrop-blur-sm">
+    <div className="absolute inset-0 z-[70] flex flex-col items-center justify-center gap-4 bg-black/70 backdrop-blur-sm">
+      <div
+        aria-hidden="true"
+        className="font-display text-5xl font-bold uppercase tracking-[0.3em] text-pause"
+      >
+        -- Pause --
+      </div>
       <div className="panel-featured mx-4 max-h-[calc(100%_-_2rem)] w-full max-w-md overflow-y-auto p-6 text-center sm:p-8">
-        <div className="mx-auto mb-4 grid h-12 w-12 -skew-x-6 place-items-center bg-warn/15 text-warn">
-          <span className="skew-x-6">
-            <Pause size={20} />
-          </span>
+        <div className="mx-auto mb-4 grid h-12 w-12 place-items-center border border-pause/50 text-pause">
+          <Pause size={20} />
         </div>
         <h2 className="font-display text-3xl font-semibold uppercase tracking-wide">
           {restartRequired ? "测试区域已改变" : (retry?.title ?? "测试已暂停")}

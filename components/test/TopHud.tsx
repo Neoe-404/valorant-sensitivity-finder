@@ -39,15 +39,15 @@ export function TopHud({
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-[60] flex items-start justify-between gap-2 p-2 sm:p-5">
       <div ref={registerOverlay} className="glass px-3 py-2 sm:px-4 sm:py-3">
-        <div className="font-display text-sm font-semibold uppercase tracking-[0.2em] text-accent sm:text-base">
+        <div className="font-mono text-[11px] font-bold uppercase tracking-[0.22em] text-accent sm:text-xs">
           {title}
         </div>
         <div className="mt-0.5 hidden text-xs text-dim sm:block">{subtitle}</div>
         <div
           aria-live="polite"
-          className="mt-1 flex items-center gap-2 font-mono text-xs text-good"
+          className="mt-1.5 flex items-center gap-2 font-mono text-xs text-fg"
         >
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-good" aria-hidden="true" />
+          <span className="status-badge bg-accent text-white">RUN</span>
           <span>
             {progressLabel} {progress || "—"}
           </span>

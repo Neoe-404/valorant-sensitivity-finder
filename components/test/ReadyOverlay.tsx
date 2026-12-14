@@ -26,12 +26,16 @@ export function ReadyOverlay({
   if (aim.phase !== "idle" || aim.arenaSize !== "ready") return null;
 
   return (
-    <div className="absolute inset-0 z-[65] flex items-center justify-center bg-void/70">
-      <div className="panel-featured mx-4 max-h-[calc(100%_-_2rem)] w-full max-w-lg overflow-y-auto p-6 text-center sm:p-8">
-        <div className="mx-auto mb-5 grid h-16 w-16 -skew-x-6 place-items-center bg-accent/15 text-accent">
-          <span className="skew-x-6">
-            <Crosshair size={26} />
-          </span>
+    <div
+      className="focus-gate absolute inset-0 z-[65] flex items-center justify-center bg-void/55"
+      onClick={aim.requestLockAndStart}
+    >
+      <div
+        className="panel-featured mx-4 max-h-[calc(100%_-_2rem)] w-full max-w-lg overflow-y-auto p-6 text-center sm:p-8"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mb-5 grid h-16 w-16 place-items-center border border-accent/50 text-accent">
+          <Crosshair size={26} />
         </div>
         <h2 className="font-display text-3xl font-semibold uppercase tracking-[0.12em] text-fg">
           {title}
@@ -52,7 +56,7 @@ export function ReadyOverlay({
           </button>
         ) : null}
         <p className="mt-3 text-xs text-dim">
-          测试期间将锁定鼠标指针，按 <kbd>ESC</kbd> 可暂停
+          点击任意处开始 · 测试期间将锁定鼠标指针，按 <kbd>ESC</kbd> 可暂停
         </p>
         {progressSaved === false ? <ProgressSaveNotice /> : null}
       </div>

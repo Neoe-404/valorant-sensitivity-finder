@@ -95,10 +95,8 @@ export default function TestPage() {
   if (pointerBlocked && !mouseOverride) {
     return (
       <main className="mx-auto flex min-h-[70vh] max-w-xl flex-col items-center justify-center px-6 text-center">
-        <span className="mb-6 grid h-16 w-16 -skew-x-6 place-items-center bg-accent/15 text-accent">
-          <span className="skew-x-6">
-            <Crosshair size={28} />
-          </span>
+        <span className="mb-6 grid h-16 w-16 place-items-center border border-accent/50 text-accent">
+          <Crosshair size={28} />
         </span>
         <p className="eyebrow">Desktop + Mouse Required</p>
         <h1 className="mt-2 font-display text-3xl font-semibold uppercase tracking-wide sm:text-4xl">

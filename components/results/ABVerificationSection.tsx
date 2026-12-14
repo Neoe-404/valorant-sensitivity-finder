@@ -37,10 +37,8 @@ export function ABVerificationSection({ snapshot }: { snapshot: SessionSnapshot 
     return (
       <section className="panel-featured mt-10 p-6 sm:p-8" aria-labelledby="ab-verification-title">
         <div className="flex items-start gap-3">
-          <span className="grid h-11 w-11 shrink-0 -skew-x-6 place-items-center bg-accent/15 text-accent">
-            <span className="skew-x-6">
-              <FlaskConical size={20} />
-            </span>
+          <span className="grid h-11 w-11 shrink-0 place-items-center border border-accent/50 text-accent">
+            <FlaskConical size={20} />
           </span>
           <div>
             <h2
