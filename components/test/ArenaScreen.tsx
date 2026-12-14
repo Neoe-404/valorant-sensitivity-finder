@@ -35,6 +35,7 @@ export function ArenaScreen({
       {children}
       <ArenaSizeNotice />
       <ExitTestButton onQuit={onQuit} />
+      <ArenaStatusBar />
     </AimArena>
   );
 }
@@ -66,5 +67,32 @@ function ExitTestButton({ onQuit }: { onQuit: () => void }) {
     >
       <X size={16} />
     </button>
+  );
+}
+
+/**
+ * Vim-style status badge inside the arena: READY/RUN/PAUSE hard colour
+ * cuts. While running it fades with the rest of the chrome (Monkeytype:
+ * only arena + HUD + progress stay), back on pause/end.
+ */
+function ArenaStatusBar() {
+  const { phase } = useAim();
+  const badge =
+    phase === "running"
+      ? { label: "RUN", cls: "bg-accent text-white", path: "~/sens/test" }
+      : phase === "paused"
+        ? { label: "PAUSE", cls: "bg-pause", path: "~/sens/test/pause" }
+        : { label: "READY", cls: "bg-good", path: "~/sens/test/ready" };
+  return (
+    <div
+      aria-hidden="true"
+      className={`chrome-fade pointer-events-none absolute inset-x-0 bottom-0 z-[60] flex h-[36px] items-center gap-3 border-t border-line bg-panel/90 px-4 font-mono text-[11px] text-dim ${
+        phase === "running" ? "chrome-hidden" : ""
+      }`}
+    >
+      <span className={`status-badge ${badge.cls}`}>{badge.label}</span>
+      <span>{badge.path}</span>
+      <span className="ml-auto hidden uppercase tracking-[0.18em] sm:inline">esc = pause</span>
+    </div>
   );
 }

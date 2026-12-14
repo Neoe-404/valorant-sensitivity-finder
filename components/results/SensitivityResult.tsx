@@ -61,7 +61,7 @@ export function SensitivityResult({ rec, wasTested }: SensitivityResultProps) {
   const markerLeft = ((rec.sensitivity - rangeLo) / (rangeHi - rangeLo)) * 100;
 
   return (
-    <div className="panel-featured clip-slant p-6 sm:p-8">
+    <div className="panel-featured p-6 sm:p-8">
       <div className="flex flex-wrap items-start justify-between gap-6">
         <div className="min-w-0">
           <div className="eyebrow">推荐灵敏度 · Recommended</div>
@@ -93,26 +93,24 @@ export function SensitivityResult({ rec, wasTested }: SensitivityResultProps) {
                 : ""}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-dim">
-            <span className="rounded border border-line bg-panel-2 px-2 py-1 font-mono">
-              DPI {rec.dpi}
-            </span>
-            <span className="rounded border border-line bg-panel-2 px-2 py-1 font-mono">
-              eDPI {rec.eDpi}
-            </span>
-            <span className="rounded border border-line bg-panel-2 px-2 py-1 font-mono">
+            <span className="capsule">DPI {rec.dpi}</span>
+            <span className="capsule">eDPI {rec.eDpi}</span>
+            <span className="capsule">
               ≈ {cmPer360(rec.dpi, rec.sensitivity).toFixed(1)} cm/360°
             </span>
           </div>
         </div>
 
         <div className="flex w-full max-w-xs flex-col items-start gap-3 sm:items-end">
-          <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${labelColor}`}>
+          <span
+            className={`border px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-[0.14em] ${labelColor}`}
+          >
             置信指标 · {rec.confidenceLabel} ({rec.confidence}%)
           </span>
           <div className="w-full">
-            <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
+            <div className="h-1.5 overflow-hidden bg-panel-2">
               <div
-                className={`h-full rounded-full ${rec.confidenceLabel === "High" ? "bg-good" : rec.confidenceLabel === "Low" ? "bg-warn" : "bg-accent"}`}
+                className={`h-full ${rec.confidenceLabel === "High" ? "bg-good" : rec.confidenceLabel === "Low" ? "bg-warn" : "bg-accent"}`}
                 style={{ width: `${rec.confidence}%` }}
               />
             </div>
@@ -125,12 +123,12 @@ export function SensitivityResult({ rec, wasTested }: SensitivityResultProps) {
                 : `${rec.rangeMin.toFixed(3)} ~ ${rec.rangeMax.toFixed(3)}`}
             </div>
             <div
-              className="relative mt-2 h-2 rounded-full bg-panel-2"
+              className="relative mt-2 h-2 bg-panel-2"
               role="img"
               aria-label={`推荐区间 ${rec.rangeMin.toFixed(3)} 到 ${rec.rangeMax.toFixed(3)}`}
             >
               <div
-                className="absolute inset-y-0 rounded-full bg-accent"
+                className="absolute inset-y-0 bg-accent"
                 style={{ left: `${rangeLeft}%`, width: `${Math.max(rangeWidth, 2)}%` }}
               />
               <div

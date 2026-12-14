@@ -2,17 +2,24 @@
 
 @theme {
   /* Valorant identity: dark navy #0F1923, bone #ECE8E1, red #FF4655 */
-  --color-void: #0f1923;
-  --color-panel: #1a242e;
-  --color-panel-2: #212d39;
-  --color-line: #2a3641;
+  --color-void: #0b0e13;
+  --color-panel: #12161d;
+  --color-panel-2: #0e1219;
+  --color-line: #262d36;
   --color-accent: #ff4655;
   --color-accent-2: #ff6b73;
   --color-accent-deep: #d62836;
-  --color-good: #52f485;
+  --color-good: #35d99a;
   --color-warn: #f5b942;
   --color-fg: #ece8e1;
-  --color-dim: #9aa6b1;
+  --color-dim: #9aa3ad;
+  --color-capsule: #1a212b;
+  --color-pause: #ff7ab8;
+  --color-edit: #f5a544;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-in-fast: cubic-bezier(0.5, 0, 0.75, 0);
+  --ease-swap: cubic-bezier(0.4, 0, 0.2, 1);
 
   --font-sans:
     var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial,
@@ -30,6 +37,19 @@
   }
   body {
     @apply bg-void text-fg font-sans antialiased;
+    padding-bottom: 44px; /* fixed status bar */
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 620px 420px at 86% -6%, rgba(255, 70, 85, 0.1), transparent 65%),
+      repeating-linear-gradient(115deg, rgba(236, 232, 225, 0.022) 0 1px, transparent 1px 72px),
+      repeating-linear-gradient(25deg, rgba(236, 232, 225, 0.014) 0 1px, transparent 1px 72px),
+      linear-gradient(180deg, #0c1017 0%, #0b0e13 340px);
   }
   ::selection {
     @apply bg-accent/40 text-white;
@@ -71,13 +91,13 @@
     pointer-events: none;
   }
   .eyebrow {
-    @apply text-xs font-bold uppercase tracking-[0.18em] text-dim;
+    @apply font-mono text-[11px] font-medium uppercase tracking-[0.22em] text-dim;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-[2px] bg-accent px-5 py-3 text-sm font-bold uppercase tracking-[0.08em] text-white transition duration-150 hover:bg-accent-2 active:scale-[0.98] active:bg-accent-deep disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-2 rounded-[2px] bg-accent px-5 py-3 text-sm font-bold uppercase tracking-[0.08em] text-white transition duration-150 hover:bg-accent-2 hover:shadow-[0_0_18px_rgba(255,70,85,0.45)] active:scale-[0.97] active:bg-accent-deep disabled:cursor-not-allowed disabled:opacity-40;
   }
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-[2px] border border-fg/30 px-5 py-3 text-sm font-bold uppercase tracking-[0.08em] text-fg transition duration-150 hover:border-fg hover:bg-fg hover:text-void disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-2 rounded-[2px] border border-fg/30 px-5 py-3 text-sm font-bold uppercase tracking-[0.08em] text-fg transition duration-150 hover:border-fg/70 hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40;
   }
   /* Hero CTA only: Valorant knife-edge skew, label counter-skewed. */
   .btn-skew {
@@ -87,7 +107,7 @@
     transform: skewX(6deg);
   }
   .input {
-    @apply w-full rounded-[2px] border border-line bg-panel-2 px-3.5 py-2.5 text-sm text-fg transition outline-none placeholder:text-dim/60 focus:border-accent focus:ring-2 focus:ring-accent/40;
+    @apply w-full rounded-[2px] border border-line bg-panel-2 px-3.5 py-2.5 text-sm text-fg outline-none placeholder:text-dim/60 focus:border-accent focus:shadow-[0_0_0_1px_rgba(255,70,85,0.5)] [transition:border-color_150ms_var(--ease-out-quart),box-shadow_150ms_var(--ease-out-quart)];
   }
   .label {
     @apply mb-1.5 block text-xs font-bold uppercase tracking-[0.14em] text-dim;
@@ -102,11 +122,137 @@
     @apply rounded-[2px] border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[11px] text-fg;
   }
 
+  /* ===== AimPro skeleton + Online Aim Trainer skin ===== */
+  .hollow {
+    color: transparent;
+    -webkit-text-stroke: 2px var(--color-accent);
+  }
+  .capsule {
+    @apply inline-flex items-center rounded-[2px] bg-capsule px-2 py-0.5 font-mono text-sm text-fg;
+  }
+  .profile-chip {
+    @apply flex items-baseline gap-2 border border-line bg-panel px-3 py-2 font-mono;
+    transition:
+      transform 150ms var(--ease-out-quart),
+      border-color 150ms var(--ease-out-quart);
+  }
+  .profile-chip:hover {
+    transform: translateY(-2px);
+    border-color: rgba(255, 70, 85, 0.6);
+  }
+  .profile-chip .k {
+    @apply text-[10px] uppercase tracking-[0.2em] text-dim;
+  }
+  .profile-chip .v {
+    @apply text-base font-bold text-fg;
+  }
+  .data-strip {
+    @apply grid grid-cols-3 border border-line bg-panel sm:grid-cols-6;
+  }
+  .data-cell {
+    @apply border-line px-3 py-2.5 [&:not(:last-child)]:border-r;
+  }
+  .data-cell .k {
+    @apply font-mono text-[10px] uppercase tracking-[0.2em] text-dim;
+  }
+  .data-cell .v {
+    @apply mt-0.5 font-mono text-xl font-bold text-fg;
+  }
+  .row-shift {
+    transition:
+      transform 200ms var(--ease-out-quart),
+      background-color 200ms var(--ease-out-quart);
+  }
+  .row-shift:hover {
+    transform: translateX(9px);
+    background-image: linear-gradient(90deg, rgba(255, 70, 85, 0.12), transparent 70%);
+  }
+  .chrome-fade {
+    transition: opacity 400ms var(--ease-out-quart);
+  }
+  .chrome-hidden {
+    opacity: 0.05;
+    pointer-events: none;
+  }
+  .focus-gate {
+    backdrop-filter: blur(3px);
+    transition:
+      backdrop-filter 250ms var(--ease-out-quart),
+      opacity 250ms var(--ease-out-quart);
+  }
+  .status-badge {
+    @apply px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-black;
+  }
+  @keyframes countdown-pop {
+    0% {
+      opacity: 0;
+      transform: scale(1.25);
+    }
+    25% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    80% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: scale(0.94);
+    }
+  }
+  .countdown-num {
+    animation: countdown-pop 600ms var(--ease-out-expo) forwards;
+  }
+  @keyframes score-bump {
+    0% {
+      transform: scale(1);
+    }
+    40% {
+      transform: scale(1.18);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+  .score-bump {
+    animation: score-bump 120ms var(--ease-out-quart);
+  }
+  @keyframes breathe {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+  .breathe {
+    animation: breathe 1.6s linear infinite;
+  }
+  @keyframes hero-line {
+    from {
+      opacity: 0;
+      transform: translateY(110%);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .hero-line {
+    display: block;
+    overflow: hidden;
+  }
+  .hero-line > span {
+    display: block;
+    animation: hero-line 700ms var(--ease-out-expo) both;
+  }
+
   /* ===== 入场动画（替代 framer-motion，移出首屏依赖） ===== */
   @keyframes reveal-up {
     from {
       opacity: 0;
-      transform: translateY(18px);
+      transform: translateY(12px);
     }
     to {
       opacity: 1;
@@ -125,10 +271,10 @@
     opacity: 0;
   }
   .reveal[data-visible="true"] {
-    animation: reveal-up 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: reveal-up 0.45s var(--ease-out-expo) forwards;
   }
   .reveal-fade[data-visible="true"] {
-    animation: fade-in 0.6s ease-out forwards;
+    animation: fade-in 0.35s var(--ease-out-quart) forwards;
   }
 }
 

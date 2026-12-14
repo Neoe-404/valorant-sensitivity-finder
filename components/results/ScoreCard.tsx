@@ -29,20 +29,18 @@ interface ScoreCardProps {
 export function ScoreCard({ label, value, sub, tone = "default", bar }: ScoreCardProps) {
   const style = SCORE_CARD_TONES[tone];
   return (
-    <div
-      className={`panel relative overflow-hidden p-4 transition duration-150 hover:-translate-y-0.5 ${style.border}`}
-    >
+    <div className={`panel relative overflow-hidden p-4 ${style.border}`}>
       <div className={`absolute inset-x-0 top-0 h-0.5 ${style.bar}`} />
-      <div className="text-xs uppercase tracking-widest text-dim">{label}</div>
+      <div className="eyebrow">{label}</div>
       <div className={`mt-2 font-mono text-3xl font-bold ${style.text}`}>{value}</div>
       {typeof bar === "number" ? (
         <div
-          className="mt-3 h-1 overflow-hidden rounded-full bg-panel-2"
+          className="mt-3 h-1 overflow-hidden bg-panel-2"
           role="img"
           aria-label={`${label} ${bar.toFixed(1)} 分（满分 100）`}
         >
           <div
-            className={`h-full rounded-full ${style.bar}`}
+            className={`h-full ${style.bar}`}
             style={{ width: `${Math.max(0, Math.min(100, bar))}%` }}
           />
         </div>

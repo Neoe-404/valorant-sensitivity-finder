@@ -443,21 +443,70 @@ export function AimArena({
 
   const draw = useCallback(
     (ctx: CanvasRenderingContext2D, w: number, h: number, now: number, running: boolean) => {
-      // 背景
-      ctx.fillStyle = "#0b0f14";
-      ctx.fillRect(0, 0, w, h);
-      // 网格
-      ctx.strokeStyle = "rgba(255,255,255,0.035)";
+      // 场景（Online Aim Trainer 皮肤）：深海军蓝空间、透视地面、红色地平线。
+      // 全部是批量路径描边，无 shadowBlur / 渐变逐帧重建之外的开销。
+      const horizon = h * 0.62;
+      const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+      sky.addColorStop(0, "#0d1320");
+      sky.addColorStop(1, "#141b29");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, horizon);
+      ctx.fillStyle = "#0a0e16";
+      ctx.fillRect(0, horizon, w, h - horizon);
+      // 后墙面板接缝
+      ctx.strokeStyle = "rgba(236,232,225,0.045)";
       ctx.lineWidth = 1;
       ctx.beginPath();
-      const grid = 64;
-      for (let gx = grid; gx < w; gx += grid) {
+      for (let gx = 96; gx < w; gx += 96) {
         ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, h);
+        ctx.lineTo(gx, horizon);
       }
-      for (let gy = grid; gy < h; gy += grid) {
-        ctx.moveTo(0, gy);
-        ctx.lineTo(w, gy);
+      ctx.moveTo(0, horizon * 0.45);
+      ctx.lineTo(w, horizon * 0.45);
+      ctx.stroke();
+      // 透视地面：向中心消失点汇聚 + 距离横线
+      ctx.strokeStyle = "rgba(120,150,200,0.16)";
+      ctx.beginPath();
+      const vpX = w / 2;
+      for (let i = -8; i <= 8; i++) {
+        ctx.moveTo(vpX + i * w * 0.04, horizon);
+        ctx.lineTo(vpX + i * w * 0.22, h);
+      }
+      for (let i = 1; i <= 5; i++) {
+        const t = i / 5;
+        const y = horizon + (h - horizon) * t * t;
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+      }
+      ctx.stroke();
+      // 红色地平线 + 中心线
+      ctx.strokeStyle = "rgba(255,70,85,0.85)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, horizon);
+      ctx.lineTo(w, horizon);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,70,85,0.35)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(vpX, horizon);
+      ctx.lineTo(vpX, h);
+      ctx.stroke();
+      // 四角刻度
+      ctx.strokeStyle = "rgba(236,232,225,0.5)";
+      ctx.lineWidth = 2;
+      const tick = 18;
+      const inset = 14;
+      ctx.beginPath();
+      for (const [cx, cy, dx, dy] of [
+        [inset, inset, 1, 1],
+        [w - inset, inset, -1, 1],
+        [inset, h - inset, 1, -1],
+        [w - inset, h - inset, -1, -1],
+      ] as const) {
+        ctx.moveTo(cx + dx * tick, cy);
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx, cy + dy * tick);
       }
       ctx.stroke();
 
@@ -493,7 +542,7 @@ export function AimArena({
           if (nextBucket !== bucket) {
             if (bucket >= 0) ctx.stroke();
             bucket = nextBucket;
-            ctx.strokeStyle = `rgba(82,244,133,${Math.min(bucket * 0.05, 0.28).toFixed(3)})`;
+            ctx.strokeStyle = `rgba(53,217,154,${Math.min(bucket * 0.05, 0.28).toFixed(3)})`;
             ctx.beginPath();
           }
           ctx.moveTo(a.x, a.y);
@@ -510,7 +559,7 @@ export function AimArena({
       // 命中/未命中反馈（短暂扩散环 + 勾/叉）
       const marks = scene.hitMarks;
       if (marks && marks.length) {
-        const LIFE = 0.28;
+        const LIFE = 0.25; // 命中反馈 ≤250ms（动效系统）
         for (let i = marks.length - 1; i >= 0; i--) {
           const m = marks[i];
           const age = (now - m.t) / 1000;
@@ -523,7 +572,7 @@ export function AimArena({
           const radius = 14 + p * 22;
           ctx.globalAlpha = alpha;
           ctx.lineWidth = 2;
-          ctx.strokeStyle = m.hit ? "#52f485" : "#ff4655";
+          ctx.strokeStyle = m.hit ? "#35d99a" : "#ff4655";
           ctx.beginPath();
           ctx.arc(m.x, m.y, radius, 0, Math.PI * 2);
           ctx.stroke();

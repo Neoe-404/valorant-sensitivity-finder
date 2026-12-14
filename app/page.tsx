@@ -6,7 +6,6 @@ import {
   LineChart,
   ShieldAlert,
   ArrowRight,
-  Radar,
   Zap,
   Target,
   Gauge,
@@ -41,41 +40,37 @@ export default function HomePage() {
   return (
     <main className="relative min-h-screen overflow-hidden">
       {/* 背景装饰 */}
-      <div className="pointer-events-none absolute inset-0">
-        <div className="absolute left-1/2 top-[-10%] h-[500px] w-[900px] -translate-x-1/2 rounded-full bg-accent/10 blur-[120px]" />
-        <div
-          className="absolute inset-0 opacity-[0.25]"
-          style={{
-            backgroundImage:
-              "linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px)",
-            backgroundSize: "56px 56px",
-            maskImage: "radial-gradient(ellipse 90% 60% at 50% 30%, black, transparent)",
-          }}
-        />
-      </div>
 
       <div className="relative mx-auto max-w-6xl px-4 sm:px-6">
         {/* ===== Hero ===== */}
-        <section className="flex min-h-[72vh] flex-col items-center justify-center py-20 text-center">
-          <Reveal as="div" className="chip mb-8">
-            <Radar size={13} className="text-accent" />
-            Personal Optimization Tool · 不是 eDPI 计算器
+        <section className="flex min-h-[72vh] flex-col items-start justify-center py-20">
+          <Reveal as="p" className="eyebrow mb-6 flex items-center gap-3">
+            <span className="inline-block h-px w-8 bg-accent" aria-hidden="true" />
+            盲测验证 · 本地运行 · 无需账号
           </Reveal>
 
+          <h1 className="font-display text-[clamp(3.2rem,10vw,7rem)] font-bold uppercase leading-[0.92] tracking-tight">
+            <span className="hero-line">
+              <span>Find your</span>
+            </span>
+            <span className="hero-line">
+              <span className="hollow" style={{ animationDelay: "120ms" }}>
+                Sensitivity
+              </span>
+            </span>
+          </h1>
           <Reveal
-            as="h1"
-            delay={0.05}
-            className="max-w-4xl font-display text-[clamp(3rem,9vw,6rem)] font-bold uppercase leading-[0.95] tracking-wide"
+            as="p"
+            delay={0.2}
+            className="mt-4 font-display text-2xl font-semibold uppercase tracking-wide text-fg"
           >
-            找到真正适合你的
-            <br />
-            <span className="text-accent">Valorant</span> 灵敏度
+            测出你的真实灵敏度
           </Reveal>
 
           <Reveal
             as="p"
             delay={0.15}
-            className="mt-6 max-w-xl text-base leading-relaxed text-dim sm:text-lg"
+            className="mt-5 max-w-xl text-base leading-relaxed text-dim sm:text-lg"
           >
             不是复制职业选手参数。
             <br className="hidden sm:block" />
@@ -91,12 +86,9 @@ export default function HomePage() {
             Pointer Lock · movementX/Y · Virtual Sensitivity Multiplier
           </Reveal>
 
-          <Reveal delay={0.3} className="mt-10 flex flex-wrap items-center justify-center gap-4">
-            <Link href="/setup" className="btn-primary btn-skew px-8 py-4 text-base">
-              <span className="inline-flex items-center gap-2">
-                <Crosshair size={16} />
-                Find My Sensitivity
-              </span>
+          <Reveal delay={0.3} className="mt-10 flex flex-wrap items-center gap-4">
+            <Link href="/setup" className="btn-primary px-8 py-4 text-base">
+              <Crosshair size={16} /> 开始找候选值
             </Link>
             <a href="#how" className="btn-ghost">
               查看原理
@@ -136,27 +128,23 @@ export default function HomePage() {
             <p className="mt-2 text-dim">每个人的灵敏度都应该不同。三步找出你的答案。</p>
           </Reveal>
 
-          <div className="mt-10 grid gap-4 md:grid-cols-3">
+          <div className="mt-10 border-t border-line">
             {STEPS.map((s, i) => (
               <Reveal
                 key={s.title}
-                delay={i * 0.12}
-                className="panel group relative overflow-hidden p-6 transition duration-150 hover:-translate-y-0.5 hover:border-accent/60"
+                delay={i * 0.04}
+                className="row-shift group relative grid grid-cols-[3rem_1fr] items-baseline gap-4 border-b border-line px-2 py-6 sm:grid-cols-[5rem_12rem_1fr]"
               >
-                <div className="absolute right-0 top-0 h-24 w-24 -translate-y-1/2 translate-x-1/2 rounded-full bg-accent/10 blur-2xl transition group-hover:bg-accent/20" />
-                <div className="flex items-start justify-between">
-                  <s.icon size={22} className="text-accent" />
-                  <span className="font-display text-4xl font-bold text-fg/10 transition group-hover:text-accent/25">
-                    {s.num}
-                  </span>
-                </div>
-                <div className="mt-4 font-display text-2xl font-semibold uppercase tracking-wide">
+                <span className="font-mono text-sm text-accent">{s.num}</span>
+                <div className="font-display text-2xl font-semibold uppercase tracking-wide">
                   {s.title}{" "}
                   <span className="ml-1 font-sans text-sm font-normal normal-case tracking-normal text-dim">
                     {s.cn}
                   </span>
                 </div>
-                <p className="mt-2 text-sm leading-relaxed text-dim">{s.desc}</p>
+                <p className="col-span-2 text-sm leading-relaxed text-dim sm:col-span-1">
+                  {s.desc}
+                </p>
               </Reveal>
             ))}
           </div>
@@ -164,7 +152,7 @@ export default function HomePage() {
 
         {/* ===== Result Demo ===== */}
         <section className="py-16">
-          <Reveal as="div" className="panel-featured clip-slant p-8 sm:p-10">
+          <Reveal as="div" className="panel-featured p-8 sm:p-10">
             <div className="flex flex-wrap items-start justify-between gap-8">
               <div className="min-w-0">
                 <div className="chip mb-5">
@@ -176,15 +164,9 @@ export default function HomePage() {
                   0.325
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2 font-mono text-sm text-dim">
-                  <span className="rounded-[2px] border border-line bg-panel-2 px-2 py-1">
-                    DPI 800
-                  </span>
-                  <span className="rounded-[2px] border border-line bg-panel-2 px-2 py-1">
-                    eDPI 260
-                  </span>
-                  <span className="rounded-[2px] border border-line bg-panel-2 px-2 py-1">
-                    ≈ 50.2 cm/360°
-                  </span>
+                  <span className="capsule">DPI 800</span>
+                  <span className="capsule">eDPI 260</span>
+                  <span className="capsule">≈ 50.2 cm/360°</span>
                 </div>
               </div>
               <div className="w-full max-w-sm">
@@ -194,11 +176,11 @@ export default function HomePage() {
                 </div>
                 {/* 区间条：0.20–0.50 刻度上的 0.30–0.35 区间 */}
                 <div
-                  className="relative mt-3 h-2 rounded-full bg-panel-2"
+                  className="relative mt-3 h-2 bg-panel-2"
                   role="img"
                   aria-label="示例推荐区间 0.30 到 0.35"
                 >
-                  <div className="absolute inset-y-0 left-[33%] w-[17%] rounded-full bg-accent" />
+                  <div className="absolute inset-y-0 left-[33%] w-[17%] bg-accent" />
                   <div className="absolute -top-1 left-[50%] h-4 w-0.5 bg-fg" aria-hidden="true" />
                 </div>
                 <div className="mt-1.5 flex justify-between font-mono text-[11px] text-dim">
@@ -214,8 +196,8 @@ export default function HomePage() {
                     </span>
                     <span className="font-mono text-dim">82%</span>
                   </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-panel-2">
-                    <div className="h-full w-[82%] rounded-full bg-good" />
+                  <div className="mt-2 h-1.5 overflow-hidden bg-panel-2">
+                    <div className="h-full w-[82%] bg-good" />
                   </div>
                 </div>
               </div>
@@ -227,10 +209,8 @@ export default function HomePage() {
         <section className="py-16 pb-28">
           <Reveal as="div" className="max-w-3xl">
             <div className="flex items-center gap-3">
-              <span className="grid h-10 w-10 shrink-0 -skew-x-6 place-items-center bg-warn/15 text-warn">
-                <span className="skew-x-6">
-                  <ShieldAlert size={20} />
-                </span>
+              <span className="grid h-10 w-10 shrink-0 place-items-center border border-warn/40 text-warn">
+                <ShieldAlert size={20} />
               </span>
               <h2 className="font-display text-3xl font-semibold uppercase tracking-wide">
                 Why not copy pro settings?

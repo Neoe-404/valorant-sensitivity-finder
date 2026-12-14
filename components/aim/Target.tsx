@@ -21,11 +21,56 @@ export interface SceneTarget {
 }
 
 const COLORS: Record<TargetKind, { stroke: string; fill: string }> = {
-  flick: { stroke: "#ff4655", fill: "rgba(255,70,85,0.16)" },
-  cal: { stroke: "#ff4655", fill: "rgba(255,70,85,0.14)" },
-  track: { stroke: "#ece8e1", fill: "rgba(236,232,225,0.10)" },
-  micro: { stroke: "#52f485", fill: "rgba(82,244,133,0.16)" },
+  flick: { stroke: "#ece8e1", fill: "#ff4655" },
+  cal: { stroke: "#ece8e1", fill: "#ff4655" },
+  track: { stroke: "#ece8e1", fill: "#ff4655" },
+  micro: { stroke: "#35d99a", fill: "#ff4655" },
 };
+
+/**
+ * Volumetric ball with cream ring (Online Aim Trainer skin), painted once
+ * into the sprite: floor shadow, radial-gradient sphere, specular
+ * highlight, ring, diamond centre. Track keeps its rotating gap arc.
+ */
+function paintBall(ctx: CanvasRenderingContext2D, r: number, kind: TargetKind): void {
+  const c = COLORS[kind];
+  // floor shadow
+  ctx.fillStyle = "rgba(0,0,0,0.45)";
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.92, r * 0.8, r * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // sphere
+  const grad = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r);
+  grad.addColorStop(0, "#ff8a94");
+  grad.addColorStop(0.45, c.fill);
+  grad.addColorStop(1, "#a31e2b");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  // ring (track: gap arc, rotated at draw time)
+  ctx.strokeStyle = c.stroke;
+  ctx.lineWidth = Math.max(2, r * 0.09);
+  ctx.beginPath();
+  if (kind === "track") ctx.arc(0, 0, r, 0, Math.PI * 1.6);
+  else ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+  // specular highlight
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.36, -r * 0.42, r * 0.16, r * 0.1, -0.6, 0, Math.PI * 2);
+  ctx.fill();
+  // diamond centre
+  const d = Math.max(2.5, r * 0.16);
+  ctx.fillStyle = "#ece8e1";
+  ctx.beginPath();
+  ctx.moveTo(0, -d);
+  ctx.lineTo(d, 0);
+  ctx.lineTo(0, d);
+  ctx.lineTo(-d, 0);
+  ctx.closePath();
+  ctx.fill();
+}
 
 /** Sprite 超采样倍率：画布经 DPR 变换后仍保持清晰 */
 const SPRITE_SCALE = 2;
@@ -46,7 +91,6 @@ function getTargetSprite(kind: TargetKind, r: number): TargetSprite | null {
   let sprite: TargetSprite | null = null;
   if (typeof document !== "undefined") {
     try {
-      const c = COLORS[kind];
       const size = (r + SPRITE_MARGIN) * 2;
       const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(size * SPRITE_SCALE);
@@ -55,37 +99,7 @@ function getTargetSprite(kind: TargetKind, r: number): TargetSprite | null {
       if (sctx) {
         sctx.scale(SPRITE_SCALE, SPRITE_SCALE);
         sctx.translate(size / 2, size / 2);
-        if (kind === "track") {
-          sctx.strokeStyle = c.stroke;
-          sctx.lineWidth = 2.5;
-          sctx.shadowColor = c.stroke;
-          sctx.shadowBlur = 8;
-          sctx.beginPath();
-          sctx.arc(0, 0, r, 0, Math.PI * 1.6);
-          sctx.stroke();
-          sctx.shadowBlur = 0;
-          sctx.fillStyle = c.fill;
-          sctx.beginPath();
-          sctx.arc(0, 0, r, 0, Math.PI * 2);
-          sctx.fill();
-        } else {
-          sctx.fillStyle = c.fill;
-          sctx.beginPath();
-          sctx.arc(0, 0, r, 0, Math.PI * 2);
-          sctx.fill();
-          sctx.strokeStyle = c.stroke;
-          sctx.lineWidth = 2;
-          sctx.shadowColor = c.stroke;
-          sctx.shadowBlur = 6;
-          sctx.beginPath();
-          sctx.arc(0, 0, r, 0, Math.PI * 2);
-          sctx.stroke();
-          sctx.shadowBlur = 0;
-          sctx.fillStyle = c.stroke;
-          sctx.beginPath();
-          sctx.arc(0, 0, 2, 0, Math.PI * 2);
-          sctx.fill();
-        }
+        paintBall(sctx, r, kind);
         sprite = { canvas, size };
       }
     } catch {
@@ -99,42 +113,14 @@ function getTargetSprite(kind: TargetKind, r: number): TargetSprite | null {
 /** 无 sprite 时的直接绘制（与旧实现一致，保留阴影） */
 function drawTargetDirect(ctx: CanvasRenderingContext2D, t: SceneTarget, now: number): void {
   const { x, y, r, kind, born } = t;
-  const c = COLORS[kind];
   const age = (now - born) / 1000;
   const scale = age < 0.22 ? 0.5 + 0.5 * (age / 0.22) : 1;
   const rr = r * scale;
 
   ctx.save();
-  if (kind === "track") {
-    ctx.strokeStyle = c.stroke;
-    ctx.lineWidth = 2.5;
-    ctx.shadowColor = c.stroke;
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    const a0 = (now / 1000) % (Math.PI * 2);
-    ctx.arc(x, y, rr, a0, a0 + Math.PI * 1.6);
-    ctx.stroke();
-    ctx.fillStyle = c.fill;
-    ctx.beginPath();
-    ctx.arc(x, y, rr, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.fillStyle = c.fill;
-    ctx.beginPath();
-    ctx.arc(x, y, rr, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = c.stroke;
-    ctx.lineWidth = 2;
-    ctx.shadowColor = c.stroke;
-    ctx.shadowBlur = 6;
-    ctx.beginPath();
-    ctx.arc(x, y, rr, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = c.stroke;
-    ctx.beginPath();
-    ctx.arc(x, y, 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  ctx.translate(x, y);
+  if (kind === "track") ctx.rotate((now / 1000) % (Math.PI * 2));
+  paintBall(ctx, rr, kind);
   ctx.restore();
 }
 
