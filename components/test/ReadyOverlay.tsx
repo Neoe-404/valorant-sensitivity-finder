@@ -37,9 +37,7 @@ export function ReadyOverlay({
         <div className="mx-auto mb-5 grid h-16 w-16 place-items-center border border-accent/50 text-accent">
           <Crosshair size={26} />
         </div>
-        <h2 className="font-display text-3xl font-semibold uppercase tracking-[0.12em] text-fg">
-          {title}
-        </h2>
+        <h2 className="section-title justify-center text-xl font-bold text-fg">{title}</h2>
         <p className="mt-3 text-sm leading-relaxed text-dim">{description}</p>
         {position ? (
           <div className="mt-4">

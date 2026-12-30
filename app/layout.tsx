@@ -1,26 +1,15 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono, Oswald } from "next/font/google";
+import "@fontsource/ibm-plex-sans/latin-400.css";
+import "@fontsource/ibm-plex-sans/latin-500.css";
+import "@fontsource/ibm-plex-sans/latin-600.css";
+import "@fontsource/ibm-plex-sans/latin-700.css";
+import "@fontsource/ibm-plex-mono/latin-400.css";
+import "@fontsource/ibm-plex-mono/latin-500.css";
+import "@fontsource/ibm-plex-mono/latin-600.css";
+import "@fontsource/ibm-plex-mono/latin-700.css";
 import "./globals.css";
 import { Navbar } from "@/components/layout/Navbar";
-import { StatusBar } from "@/components/layout/StatusBar";
-
-// Display / body / mono, self-hosted by next/font at build time — no
-// runtime font CDN, so the CSP (font-src 'self') still holds.
-const oswald = Oswald({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-oswald",
-});
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-inter",
-});
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
-  variable: "--font-jetbrains-mono",
-});
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
 const SITE_URL = "https://neoe-404.github.io/valorant-sensitivity-finder/";
 const TITLE = "Valorant Sensitivity Finder · 无畏契约灵敏度测试器";
@@ -86,9 +75,10 @@ const CONTENT_SECURITY_POLICY = [
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN" className={`${oswald.variable} ${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <meta httpEquiv="Content-Security-Policy" content={CONTENT_SECURITY_POLICY} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>
         <noscript>
@@ -96,7 +86,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </noscript>
         <Navbar />
         {children}
-        <StatusBar />
       </body>
     </html>
   );

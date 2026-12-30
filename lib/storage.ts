@@ -4,8 +4,22 @@
  * 第一版用于本地；键名前缀预留未来迁移 Supabase 时使用同一数据模型。
  */
 
-import type { ABVerification, HistoryRecord, PlayerSettings, SessionSnapshot, TestProgress } from "@/types";
-import { isABVerification, isBackupRecord, isHistoryRecord, isSessionSnapshot, parsePlayerSettings, parseResultExport, parseTestProgress } from "./validation";
+import type {
+  ABVerification,
+  HistoryRecord,
+  PlayerSettings,
+  SessionSnapshot,
+  TestProgress,
+} from "@/types";
+import {
+  isABVerification,
+  isBackupRecord,
+  isHistoryRecord,
+  isSessionSnapshot,
+  parsePlayerSettings,
+  parseResultExport,
+  parseTestProgress,
+} from "./validation";
 import { bestMeasuredCandidate, historyRecordFromSnapshot } from "./result-record";
 
 const KEYS = {
@@ -90,7 +104,10 @@ export function saveHistory(records: HistoryRecord[]): boolean {
   if (typeof window === "undefined" || !records.every(isHistoryRecord)) return false;
   try {
     const existing = parseHistory(window.localStorage.getItem(KEYS.history));
-    return clearDraftForRemovedHistory(existing, records) && safeSet(KEYS.history, JSON.stringify(records)) === "ok";
+    return (
+      clearDraftForRemovedHistory(existing, records) &&
+      safeSet(KEYS.history, JSON.stringify(records)) === "ok"
+    );
   } catch {
     return false;
   }
@@ -104,7 +121,9 @@ function clearDraftForRemovedHistory(existing: HistoryRecord[], next: HistoryRec
   const progress = readTestProgress();
   if (progress === undefined) return false;
   // 历史中的结果已取代同 ID 的草稿。先清草稿，避免移除结果后重新提供续测。
-  return !progress || !removed.some((record) => record.id === progress.id) || clearTestProgress(progress);
+  return (
+    !progress || !removed.some((record) => record.id === progress.id) || clearTestProgress(progress)
+  );
 }
 
 /**
@@ -113,8 +132,6 @@ function clearDraftForRemovedHistory(existing: HistoryRecord[], next: HistoryRec
  */
 function writeHistory(records: HistoryRecord[], existing: HistoryRecord[]): HistoryRecord[] | null {
   if (!records.every(isHistoryRecord)) return null;
-  // 旧版本会另存一次最近结果；已在历史中的副本不应占用配额。
-  removeDuplicateLastSession(existing);
   let trimmed = records;
   for (;;) {
     if (!clearDraftForRemovedHistory(existing, trimmed)) return null;
@@ -125,20 +142,22 @@ function writeHistory(records: HistoryRecord[], existing: HistoryRecord[]): Hist
   }
 }
 
-function removeDuplicateLastSession(history: HistoryRecord[]): void {
+// 旧版本会把历史里的完整快照再存一份。只释放已确认有副本的空间，
+// 不清除尚未写入历史的结果，也不覆盖其他标签页刚换入的快照。
+function releaseArchivedFallback(history: HistoryRecord[], completedId?: string) {
+  if (completedId && pendingSession?.id === completedId) pendingSession = null;
   try {
     const storage = window.localStorage;
     const raw = storage.getItem(KEYS.lastSession);
-    const snapshot = parse(raw);
-    if (
-      isSessionSnapshot(snapshot) &&
-      history.some((record) => record.id === snapshot.id) &&
-      storage.getItem(KEYS.lastSession) === raw
-    ) {
-      storage.removeItem(KEYS.lastSession);
-    }
+    const saved = parse(raw);
+    if (!isSessionSnapshot(saved)) return;
+    const archived = history.find((r) => r.id === saved.id);
+    if (!archived) return;
+    const superseded = saved.id === completedId && saved.createdAt < archived.snapshot.createdAt;
+    if (!superseded && JSON.stringify(archived.snapshot) !== JSON.stringify(saved)) return;
+    if (storage.getItem(KEYS.lastSession) === raw) storage.removeItem(KEYS.lastSession);
   } catch {
-    // 清理副本失败仍尝试保存历史。
+    // 备用快照清理失败不影响历史写入结果。
   }
 }
 
@@ -148,7 +167,10 @@ export function addHistoryRecord(record: HistoryRecord): HistoryRecord[] | null 
     // 读取失败时保留原有历史，以免把读不到的记录当成空列表。
     const existing = parseHistory(window.localStorage.getItem(KEYS.history));
     const next = [record, ...existing.filter((r) => r.id !== record.id)].slice(0, HISTORY_LIMIT);
-    return writeHistory(next, existing);
+    releaseArchivedFallback(existing);
+    const saved = writeHistory(next, existing);
+    if (saved) releaseArchivedFallback(saved, record.id);
+    return saved;
   } catch {
     return null;
   }
@@ -193,7 +215,8 @@ function removeHistoryRecords(id: string | null): HistoryRecord[] | null {
     const history = parseHistory(previousHistory);
     const previousLastSession = storage.getItem(KEYS.lastSession);
     const saved = parse(previousLastSession);
-    const removeSaved = previousLastSession !== null &&
+    const removeSaved =
+      previousLastSession !== null &&
       (id === null || (isSessionSnapshot(saved) && saved.id === id));
     const next = id === null ? [] : history.filter((record) => record.id !== id);
     if (!clearDraftForRemovedHistory(history, next)) return null;
@@ -227,7 +250,8 @@ export function getHistoryRecord(id: string): HistoryRecord | null {
 
 type ImportError = { status: "invalid" | "too-large" | "active-test" | "full" | "unavailable" };
 type ResultImportOutcome = { status: "imported" | "duplicate"; id: string } | ImportError;
-type HistoryImportOutcome = ResultImportOutcome | { status: "restored"; imported: number; skipped: number };
+type HistoryImportOutcome =
+  ResultImportOutcome | { status: "restored"; imported: number; skipped: number };
 type HistoryMergeOutcome = { status: "merged"; imported: number; skipped: number } | ImportError;
 
 export function importResult(json: string): ResultImportOutcome {
@@ -241,15 +265,22 @@ export function importResult(json: string): ResultImportOutcome {
 }
 
 export function importHistoryFile(json: string, byteLength = json.length): HistoryImportOutcome {
-  if (byteLength > MAX_HISTORY_FILE_BYTES || json.length > MAX_HISTORY_FILE_BYTES) return { status: "too-large" };
+  if (byteLength > MAX_HISTORY_FILE_BYTES || json.length > MAX_HISTORY_FILE_BYTES)
+    return { status: "too-large" };
   const value = parse(json.replace(/^\uFEFF/, ""));
 
-  if (!value || typeof value !== "object" || !("format" in value) || value.format !== HISTORY_BACKUP_FORMAT) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("format" in value) ||
+    value.format !== HISTORY_BACKUP_FORMAT
+  ) {
     if (byteLength > MAX_RESULT_FILE_BYTES) return { status: "too-large" };
     return importResult(json);
   }
 
-  if (!("version" in value) || value.version !== 1 || !("records" in value)) return { status: "invalid" };
+  if (!("version" in value) || value.version !== 1 || !("records" in value))
+    return { status: "invalid" };
   const { records } = value;
   if (!Array.isArray(records) || records.length > HISTORY_LIMIT || !records.every(isBackupRecord)) {
     return { status: "invalid" };
@@ -279,7 +310,9 @@ function mergeHistory(incoming: HistoryRecord[]): HistoryMergeOutcome {
     if (history.length + additions.length > HISTORY_LIMIT) return { status: "full" };
 
     // 一次写入全部新增记录，配额不足时保留现有历史。
-    const merged = [...additions, ...history].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+    const merged = [...additions, ...history].sort(
+      (a, b) => Date.parse(b.date) - Date.parse(a.date),
+    );
     const saved = safeSet(KEYS.history, JSON.stringify(merged));
     if (saved === "ok") return { status: "merged", imported: additions.length, skipped };
     return { status: saved === "quota" ? "full" : "unavailable" };
@@ -304,7 +337,9 @@ export function loadLastSession(): SessionSnapshot | null {
   for (const { snapshot } of loadHistory()) {
     if (!latest || snapshot.createdAt > latest.createdAt) latest = snapshot;
   }
-  return pendingSession && (!latest || pendingSession.createdAt >= latest.createdAt) ? pendingSession : latest;
+  return pendingSession && (!latest || pendingSession.createdAt >= latest.createdAt)
+    ? pendingSession
+    : latest;
 }
 
 function readSavedLastSession(): SessionSnapshot | null {
@@ -346,7 +381,10 @@ function readTestProgress(): TestProgress | null | undefined {
 }
 
 function sameTestProgress(current: TestProgress | null, expected: TestProgress): boolean {
-  return current?.id === expected.id && JSON.stringify(current) === JSON.stringify(parseTestProgress(expected));
+  return (
+    current?.id === expected.id &&
+    JSON.stringify(current) === JSON.stringify(parseTestProgress(expected))
+  );
 }
 
 export function loadTestProgress(): TestProgress | null {
@@ -354,7 +392,9 @@ export function loadTestProgress(): TestProgress | null {
   return progress && !getHistoryRecord(progress.id) ? progress : null;
 }
 
-export function testProgressStatus(expected: TestProgress | null): "current" | "unavailable" | "conflict" {
+export function testProgressStatus(
+  expected: TestProgress | null,
+): "current" | "unavailable" | "conflict" {
   const current = readTestProgress();
   if (current === undefined) return "unavailable";
   const conflict = expected
@@ -369,7 +409,11 @@ export function watchTestProgress(onChange: () => void): () => void {
     const storage = window.localStorage;
     const onStorage = ({ key, storageArea }: StorageEvent) => {
       // 首页和续测入口都会把已保存到历史的草稿视为完成。
-      if (storageArea === storage && (key === null || key === KEYS.testProgress || key === KEYS.history)) onChange();
+      if (
+        storageArea === storage &&
+        (key === null || key === KEYS.testProgress || key === KEYS.history)
+      )
+        onChange();
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);

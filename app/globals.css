@@ -1,75 +1,218 @@
 @import "tailwindcss";
+@import "./tactical.css";
+@import "./range.css";
+@import "./report.css";
 
-@theme {
-  /* Valorant identity: dark navy #0F1923, bone #ECE8E1, red #FF4655 */
-  --color-void: #0b0e13;
-  --color-panel: #12161d;
-  --color-panel-2: #0e1219;
-  --color-line: #262d36;
-  --color-accent: #ff4655;
-  --color-accent-2: #ff6b73;
+:root {
+  color-scheme: light;
+  --bg-canvas: #eceff2;
+  --bg-surface: #f7f9fa;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #e3e8ee;
+  --border-default: #cbd3dc;
+  --border-strong: #99a6b5;
+  --text-primary: #0f141a;
+  --text-secondary: #4c5b6b;
+  --text-muted: #6e7d8e;
+  --accent-primary: #e03140;
+  --accent-hover: #c42332;
+  --accent-soft: #fce8ea;
+  --semantic-good: #0d7c66;
+  --semantic-good-soft: #e3f4f0;
+  --semantic-warn: #b4690e;
+  --semantic-warn-soft: #fbf1e1;
+  --grid-line: rgba(15, 20, 26, 0.04);
+
+  /* /test 固定低眩光深暗室靶场变量 */
+  --arena-bg: #0e1218;
+  --arena-hud-bg: rgba(16, 25, 37, 0.96);
+  --arena-surface: #162233;
+  --arena-border: #2a3340;
+  --arena-text: #edf1f5;
+  --arena-text-muted: #93a1b2;
+  --arena-flick: #e84855;
+  --arena-track: #edf1f5;
+  --arena-micro: #2dd4bf;
+  --arena-warn: #e8a838;
+}
+
+[data-theme="dark"],
+.test-chamber {
+  color-scheme: dark;
+  --bg-canvas: #090e15;
+  --bg-surface: #101925;
+  --bg-elevated: #162233;
+  --bg-subtle: #0c141f;
+  --border-default: #2a3340;
+  --border-strong: #3d4959;
+  --text-primary: #ece8e1;
+  --text-secondary: #a2b3c6;
+  --text-muted: #879bb1;
+  --accent-primary: #ff4655;
+  --accent-hover: #f45d69;
+  --accent-soft: #33191e;
+  --semantic-good: #2dd4bf;
+  --semantic-good-soft: #142e28;
+  --semantic-warn: #f59e0b;
+  --semantic-warn-soft: #322514;
+  --grid-line: rgba(216, 226, 238, 0.04);
+}
+
+@theme inline {
+  --color-void: var(--bg-canvas);
+  --color-panel: var(--bg-surface);
+  --color-panel-2: var(--bg-elevated);
+  --color-accent-2: var(--accent-hover);
   --color-accent-deep: #d62836;
-  --color-good: #35d99a;
-  --color-warn: #f5b942;
-  --color-fg: #ece8e1;
-  --color-dim: #9aa3ad;
-  --color-capsule: #1a212b;
+  --color-capsule: var(--bg-subtle);
   --color-pause: #ff7ab8;
   --color-edit: #f5a544;
+  --font-display: "IBM Plex Sans", sans-serif;
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-in-fast: cubic-bezier(0.5, 0, 0.75, 0);
   --ease-swap: cubic-bezier(0.4, 0, 0.2, 1);
 
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-subtle: var(--bg-subtle);
+  --color-line: var(--border-default);
+  --color-line-strong: var(--border-strong);
+  --color-fg: var(--text-primary);
+  --color-dim: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent-primary);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-good: var(--semantic-good);
+  --color-good-soft: var(--semantic-good-soft);
+  --color-warn: var(--semantic-warn);
+  --color-warn-soft: var(--semantic-warn-soft);
+
+  --color-arena-bg: var(--arena-bg);
+  --color-arena-hud: var(--arena-hud-bg);
+  --color-arena-surface: var(--arena-surface);
+  --color-arena-border: var(--arena-border);
+  --color-arena-fg: var(--arena-text);
+  --color-arena-dim: var(--arena-text-muted);
+  --color-arena-flick: var(--arena-flick);
+  --color-arena-micro: var(--arena-micro);
+  --color-arena-warn: var(--arena-warn);
+
   --font-sans:
-    var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-display: var(--font-oswald), "Oswald", "Arial Narrow", Impact, ui-sans-serif, sans-serif;
-  --font-mono:
-    var(--font-jetbrains-mono), ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Courier New",
-    monospace;
+    "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "Microsoft YaHei",
+    ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
 }
 
 @layer base {
   html {
-    color-scheme: dark;
-    scroll-behavior: smooth;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
   }
   body {
-    @apply bg-void text-fg font-sans antialiased;
-    padding-bottom: 44px; /* fixed status bar */
-  }
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background:
-      radial-gradient(ellipse 620px 420px at 86% -6%, rgba(255, 70, 85, 0.1), transparent 65%),
-      repeating-linear-gradient(115deg, rgba(236, 232, 225, 0.022) 0 1px, transparent 1px 72px),
-      repeating-linear-gradient(25deg, rgba(236, 232, 225, 0.014) 0 1px, transparent 1px 72px),
-      linear-gradient(180deg, #0c1017 0%, #0b0e13 340px);
+    @apply bg-canvas text-fg font-sans antialiased;
+    min-height: 100vh;
   }
   ::selection {
-    @apply bg-accent/40 text-white;
+    background-color: color-mix(in srgb, var(--accent-primary) 26%, transparent);
+    color: var(--text-primary);
   }
-  /* Visible keyboard focus on everything interactive — never outline:none
-     without a replacement. */
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
   }
-  /* Valorant-style angled corner cut, used on hero panels only. */
-  .clip-slant {
-    clip-path: polygon(
-      0 0,
-      calc(100% - 18px) 0,
-      100% 18px,
-      100% 100%,
-      18px 100%,
-      0 calc(100% - 18px)
-    );
+}
+
+@layer components {
+  .surface {
+    @apply rounded-[6px] border border-line bg-surface;
+  }
+  .surface-elevated {
+    @apply rounded-[6px] border border-line bg-elevated;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-[4px] bg-accent px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-[4px] border border-line-strong bg-elevated px-4 py-2.5 text-sm font-medium text-fg transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-[4px] border border-line bg-transparent px-4 py-2 text-sm font-medium text-dim transition-colors hover:border-line-strong hover:text-fg disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .input-field {
+    @apply w-full rounded-[4px] border border-line-strong bg-surface px-3.5 py-2.5 text-sm text-fg outline-none transition-colors placeholder:text-muted focus:border-accent;
+  }
+  .field-label {
+    @apply mb-1.5 block text-[13px] font-medium text-fg;
+  }
+  .status-tag {
+    @apply inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-0.5 text-xs font-medium;
+  }
+  .metric-num {
+    font-variant-numeric: tabular-nums;
+  }
+  .arena-panel {
+    background-color: var(--arena-hud-bg);
+    border: 1px solid var(--arena-border);
+    color: var(--arena-text);
+    border-radius: 6px;
+  }
+  .arena-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-[4px] px-5 py-3 text-sm font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-40;
+    background-color: var(--arena-flick);
+  }
+  .arena-btn-primary:hover:not(:disabled) {
+    background-color: #f45d69;
+  }
+  .arena-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-[4px] px-4 py-2.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40;
+    background-color: var(--arena-surface);
+    border: 1px solid var(--arena-border);
+    color: var(--arena-text);
+  }
+  .arena-btn-secondary:hover:not(:disabled) {
+    border-color: #4f5f73;
+  }
+
+  /* 自定义灵敏度滑块（遵循精密标尺美学） */
+  .ruler-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--bg-subtle);
+    outline: none;
+  }
+  .ruler-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 9999px;
+    background: var(--accent-primary);
+    border: 2px solid var(--bg-elevated);
+    box-shadow: 0 0 0 1px var(--accent-primary);
+    cursor: pointer;
+  }
+  .ruler-slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 9999px;
+    background: var(--accent-primary);
+    border: 2px solid var(--bg-elevated);
+    box-shadow: 0 0 0 1px var(--accent-primary);
+    cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }
 
@@ -90,16 +233,6 @@
     background: linear-gradient(90deg, var(--color-accent), var(--color-accent-2), transparent);
     pointer-events: none;
   }
-  .eyebrow {
-    @apply font-mono text-[11px] font-medium uppercase tracking-[0.22em] text-dim;
-  }
-  .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-[2px] bg-accent px-5 py-3 text-sm font-bold uppercase tracking-[0.08em] text-white transition duration-150 hover:bg-accent-2 hover:shadow-[0_0_18px_rgba(255,70,85,0.45)] active:scale-[0.97] active:bg-accent-deep disabled:cursor-not-allowed disabled:opacity-40;
-  }
-  .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-[2px] border border-fg/30 px-5 py-3 text-sm font-bold uppercase tracking-[0.08em] text-fg transition duration-150 hover:border-fg/70 hover:text-white active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40;
-  }
-  /* Hero CTA only: Valorant knife-edge skew, label counter-skewed. */
   .btn-skew {
     transform: skewX(-6deg);
   }

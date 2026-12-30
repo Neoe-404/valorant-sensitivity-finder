@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" preserveAspectRatio="none">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0d1723"/><stop offset=".62" stop-color="#526b81"/><stop offset="1" stop-color="#19283a"/></linearGradient>
+ <linearGradient id="floor" x2="0" y2="1"><stop stop-color="#314357"/><stop offset="1" stop-color="#09111b"/></linearGradient>
+ <pattern id="slats" width="7" height="5" patternUnits="userSpaceOnUse"><path stroke="#090f18" d="M0 0H7"/></pattern>
+ <pattern id="stripe" width="20" height="20" patternUnits="userSpaceOnUse" patternTransform="skewX(-36)"><rect width="10" height="20" fill="#f45561"/></pattern>
+ <g id="crate">
+ <path fill="#1d2b3b" stroke="#506073" d="M0 0L120 4V126L0 138Z"/>
+ <path fill="#101c2b" stroke="#3c4c60" d="M120 4L178 -3V108L120 126Z"/>
+ <path fill="#415166" d="M0 0L62 -7L178 -3L120 4Z"/>
+ <path fill="#142030" stroke="#35455a" stroke-width="3" d="M10 10L110 13V116L10 127Z"/>
+ <path d="M10 10L110 116M10 127L110 13M130 12L170 102M170 5L130 116" stroke="#28384b" stroke-width="8"/>
+ <path stroke="#607185" d="M11 8L110 11M0 1V136"/>
+ <path fill="#0c1623" d="M0 60H120V73H0Z"/>
+ <path fill="#fa5965" d="M13 63H39V66H13Z"/>
+ </g>
+ <g id="tower">
+ <path d="M0 220L14 0L28 220M5 170L22 120L9 80L18 56L12 30M24 170L6 120L20 80L10 56L16 30M14 0V-38M9 3H19M4 37H24M0 90H28" fill="none" stroke="#1a2939" stroke-width="3"/>
+ <path d="M10 -15H18V18H10ZM-2 83H31V90H-2Z" fill="#253749"/><circle cx="14" cy="-38" r="3" fill="#ff5864"/>
+ </g>
+ <filter id="noise"><feTurbulence baseFrequency=".65" numOctaves="3" stitchTiles="stitch"/></filter>
+<radialGradient id="pool"><stop stop-color="#bddaff" stop-opacity=".45"/><stop offset="1" stop-color="#6aa9f0" stop-opacity="0"/></radialGradient>
+<linearGradient id="shade" x2="0" y2="1"><stop stop-color="#030e21" stop-opacity=".05"/><stop offset="1" stop-color="#000613" stop-opacity=".87"/></linearGradient>
+</defs><path fill="#182839" d="M0 292H410V318H526V306H710V286H1000V408H0Z"/>
+<path stroke="#485b6e" stroke-width="3" d="M350 320H730M350 381H775"/>
+<path fill="url(#slats)" d="M409 326H716V377H409Z"/>
+<path fill="#111d2c" d="M0 95L314 215V272L399 296V407H0ZM1000 41L837 125V223L752 252V405H1000Z"/>
+<path fill="#233448" d="M752 252L838 223L878 232L788 262V394H752ZM837 125L1000 41V68L837 146Z"/>
+<path fill="#34475b" d="M317 229L397 254V401H316Z"/>
+<path stroke="#607384" fill="none" d="M752 252L838 223L878 232M317 228L397 253M400 303V284H516V318M407 294H516M661 306V284H750M661 291H750"/>
+<path fill="#ff5966" d="M837 146L1000 68V71L837 149ZM752 269L785 278V281L752 272ZM316 256L397 278V281L316 259Z"/>
+<path fill="#223346" d="M851 182L1000 115V310L851 340Z"/>
+<path fill="url(#slats)" d="M864 192L990 137V292L864 321Z"/>
+<text x="871" y="240" font-size="49" font-family="Arial" font-weight="900" fill="#8898a8" opacity=".55" transform="skewY(-17) translate(0 270)">01</text>
+<path fill="url(#floor)" d="M0 385H1000V600H0Z"/>
+<path fill="none" stroke="#65758a" opacity=".4" d="M0 392H1000M0 404H1000M0 423H1000M0 461H1000M0 522H1000M506 385L-100 600M536 385L245 600M566 385L526 600M595 385L827 600M625 385L1192 600M655 385L1600 600"/>
+<path fill="#92a4b1" opacity=".38" d="M475 386L32 600H70L479 386ZM662 386L1000 554V573L657 386Z"/>
+<path fill="#fb4f5e" opacity=".8" d="M686 395L855 461H870L690 395ZM472 395L281 472H265L468 395Z"/>
+<ellipse cx="562" cy="415" rx="270" ry="51" fill="url(#pool)"/>
+<path d="M395 407L700 406L965 600H0Z" fill="url(#shade)"/>
+<path d="M410 420L350 460L90 484L225 409ZM780 436L960 414L1000 550Z" fill="#030818" opacity=".64"/>
+<use href="#crate" transform="translate(418 335) scale(.4)"/><use href="#crate" transform="translate(668 342) scale(.36)"/>
+<use href="#crate" transform="translate(266 323) scale(.86)"/><use href="#crate" transform="translate(778 332) scale(.83)"/>
+<use href="#crate" transform="translate(795 223) scale(.8)"/><use href="#crate" transform="translate(896 353) scale(1.25)"/>
+<path fill="url(#stripe)" opacity=".6" d="M877 515H1000V525H898Z"/>
+<path filter="url(#noise)" opacity=".06" d="M0 0H1000V600H0Z"/>
+</svg>

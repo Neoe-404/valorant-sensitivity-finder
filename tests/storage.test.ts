@@ -20,10 +20,24 @@ import {
   loadTestProgress,
   clearTestProgress,
 } from "../lib/storage";
-import type { CandidateScore, HistoryRecord, SessionSnapshot, PlayerSettings, AimProfile, TestProgress } from "../types";
+import type {
+  CandidateScore,
+  HistoryRecord,
+  SessionSnapshot,
+  PlayerSettings,
+  AimProfile,
+  TestProgress,
+} from "../types";
 import { DEFAULT_SETTINGS } from "../types";
 
-const EMPTY_PROFILE: AimProfile = { flick: 0, tracking: 0, micro: 0, stability: 0, speed: 0, precision: 0 };
+const EMPTY_PROFILE: AimProfile = {
+  flick: 0,
+  tracking: 0,
+  micro: 0,
+  stability: 0,
+  speed: 0,
+  precision: 0,
+};
 
 function fakeSettings(overrides: Partial<PlayerSettings> = {}): PlayerSettings {
   return { ...DEFAULT_SETTINGS, ...overrides };
@@ -121,13 +135,20 @@ describe("storage: settings", () => {
     expect(loadSettings()).toBeNull();
     store.set("vsf:settings:v1", JSON.stringify({ dpi: 800, baseSensitivity: 8 }));
     expect(loadSettings()).toBeNull();
-    store.set("vsf:settings:v1", JSON.stringify({ dpi: 800, baseSensitivity: 0.35, mode: "broken" }));
+    store.set(
+      "vsf:settings:v1",
+      JSON.stringify({ dpi: 800, baseSensitivity: 0.35, mode: "broken" }),
+    );
     expect(loadSettings()).toEqual(DEFAULT_SETTINGS);
     expect(saveSettings(fakeSettings({ baseSensitivity: 0.01 }))).toBe(false);
   });
 
   it("handles a localStorage getter that throws before any method is called", () => {
-    Object.defineProperty(window, "localStorage", { get() { throw new Error("SecurityError"); } });
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new Error("SecurityError");
+      },
+    });
     expect(loadSettings()).toBeNull();
     expect(saveSettings(fakeSettings())).toBe(false);
     expect(isStorageAvailable()).toBe(false);
@@ -153,7 +174,10 @@ describe("storage: settings", () => {
 
 describe("storage: history", () => {
   it("filters structurally corrupt records while retaining valid records", () => {
-    store.set("vsf:history:v1", JSON.stringify([null, {}, fakeRecord("valid"), { ...fakeRecord("bad"), snapshot: {} }]));
+    store.set(
+      "vsf:history:v1",
+      JSON.stringify([null, {}, fakeRecord("valid"), { ...fakeRecord("bad"), snapshot: {} }]),
+    );
     expect(getHistory().map((record) => record.id)).toEqual(["valid"]);
   });
 
@@ -179,7 +203,9 @@ describe("storage: history", () => {
     addHistoryRecord(record);
     saveLastSession(saved);
     const write = window.localStorage.setItem;
-    window.localStorage.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+    window.localStorage.setItem = () => {
+      throw new DOMException("Full", "QuotaExceededError");
+    };
     expect(saveLastSession(record.snapshot)).toBe(false);
     window.localStorage.setItem = write;
 
@@ -194,7 +220,9 @@ describe("storage: history", () => {
     addHistoryRecord(record);
     saveLastSession(record.snapshot);
     const write = window.localStorage.setItem;
-    window.localStorage.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+    window.localStorage.setItem = () => {
+      throw new DOMException("Full", "QuotaExceededError");
+    };
     expect(saveLastSession(pending)).toBe(false);
     window.localStorage.setItem = write;
 
@@ -210,7 +238,9 @@ describe("storage: history", () => {
     const record = fakeRecord("keep");
     addHistoryRecord(record);
     saveLastSession(record.snapshot);
-    window.localStorage.setItem = () => { throw new DOMException("Blocked", "SecurityError"); };
+    window.localStorage.setItem = () => {
+      throw new DOMException("Blocked", "SecurityError");
+    };
 
     expect(remove()).toBeNull();
     expect(getHistory()).toEqual([record]);
@@ -221,7 +251,9 @@ describe("storage: history", () => {
     const record = fakeRecord("keep");
     addHistoryRecord(record);
     saveLastSession(record.snapshot);
-    window.localStorage.removeItem = () => { throw new DOMException("Blocked", "SecurityError"); };
+    window.localStorage.removeItem = () => {
+      throw new DOMException("Blocked", "SecurityError");
+    };
 
     expect(deleteHistoryRecord(record.id)).toBeNull();
     expect(getHistory()).toEqual([record]);
@@ -229,7 +261,9 @@ describe("storage: history", () => {
   });
 
   it("preserves the result in memory but reports failure when storage is full", () => {
-    window.localStorage.setItem = () => { throw new Error("QuotaExceededError"); };
+    window.localStorage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
     const record = fakeRecord("unsaved");
     expect(saveSettings(fakeSettings())).toBe(false);
     expect(saveLastSession(record.snapshot)).toBe(false);
@@ -313,10 +347,19 @@ describe("storage: importing results", () => {
   function exportFixture(id: string, sensitivity = 0.35) {
     const snapshot = fakeSnapshot(id, sensitivity);
     const best: CandidateScore = {
-      sensitivity, multiplier: sensitivity / snapshot.settings.baseSensitivity,
-      round: 1, orderInRound: 0, testsCompleted: 3,
-      flickScore: 80, trackingScore: 70, microScore: 90, overallScore: 78, consistencyScore: 80,
-      confidence: 0.55, finished: true, metrics: null,
+      sensitivity,
+      multiplier: sensitivity / snapshot.settings.baseSensitivity,
+      round: 1,
+      orderInRound: 0,
+      testsCompleted: 3,
+      flickScore: 80,
+      trackingScore: 70,
+      microScore: 90,
+      overallScore: 78,
+      consistencyScore: 80,
+      confidence: 0.55,
+      finished: true,
+      metrics: null,
     };
     snapshot.candidates = [best];
     snapshot.recommendation.basisCount = 1;
@@ -326,7 +369,10 @@ describe("storage: importing results", () => {
   it("does not overwrite a different saved record with the same test id", () => {
     const existing = fakeRecord("same-test", 0.35);
     addHistoryRecord(existing);
-    expect(importResult(exportFixture(existing.id, 0.42))).toEqual({ status: "duplicate", id: existing.id });
+    expect(importResult(exportFixture(existing.id, 0.42))).toEqual({
+      status: "duplicate",
+      id: existing.id,
+    });
     expect(getHistory()).toEqual([existing]);
   });
 
@@ -340,7 +386,9 @@ describe("storage: importing results", () => {
   it("preserves history if the browser runs out of quota", () => {
     addHistoryRecord(fakeRecord("stored"));
     const original = store.get("vsf:history:v1");
-    window.localStorage.setItem = () => { throw new DOMException("Storage full", "QuotaExceededError"); };
+    window.localStorage.setItem = () => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    };
     expect(importResult(exportFixture("future"))).toEqual({ status: "full" });
     expect(store.get("vsf:history:v1")).toBe(original);
   });
@@ -383,8 +431,12 @@ describe("storage: restoring a history backup", () => {
     const original = store.get("vsf:history:v1");
     const valid = historyBackup([fakeRecord("other")]);
     const busted = { ...fakeRecord("broken"), snapshot: null };
-    expect(importHistoryFile(JSON.stringify({ ...valid, records: [...valid.records, busted] }))).toEqual({ status: "invalid" });
-    expect(importHistoryFile(JSON.stringify({ ...valid, version: 2 }))).toEqual({ status: "invalid" });
+    expect(
+      importHistoryFile(JSON.stringify({ ...valid, records: [...valid.records, busted] })),
+    ).toEqual({ status: "invalid" });
+    expect(importHistoryFile(JSON.stringify({ ...valid, version: 2 }))).toEqual({
+      status: "invalid",
+    });
     expect(store.get("vsf:history:v1")).toBe(original);
   });
 
@@ -399,7 +451,9 @@ describe("storage: restoring a history backup", () => {
   it("leaves history unchanged on a storage error", () => {
     addHistoryRecord(fakeRecord("local"));
     const original = store.get("vsf:history:v1");
-    window.localStorage.setItem = () => { throw new DOMException("Storage full", "QuotaExceededError"); };
+    window.localStorage.setItem = () => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    };
     const backup = historyBackup([fakeRecord("one"), fakeRecord("two")]);
     expect(importHistoryFile(JSON.stringify(backup))).toEqual({ status: "full" });
     expect(store.get("vsf:history:v1")).toBe(original);
@@ -407,23 +461,74 @@ describe("storage: restoring a history backup", () => {
 
   it("does not hide an active draft or import another record from its backup", () => {
     const draft: TestProgress = {
-      version: 6, id: "live", settings: fakeSettings(),
+      version: 6,
+      id: "live",
+      settings: fakeSettings(),
       calibration: { avgMoveSpeed: 0, avgClickDelay: 0, clicks: 0, hitRate: 0 },
       tests: [],
     };
     expect(saveTestProgress(draft, null)).toBe("saved");
-    expect(importHistoryFile(JSON.stringify(historyBackup([fakeRecord("other"), fakeRecord(draft.id)])))).toEqual({ status: "active-test" });
+    expect(
+      importHistoryFile(JSON.stringify(historyBackup([fakeRecord("other"), fakeRecord(draft.id)]))),
+    ).toEqual({ status: "active-test" });
     expect(getHistory()).toEqual([]);
     expect(loadTestProgress()).toEqual({ ...draft, version: 10 });
   });
 });
 
 describe("storage: last session & id", () => {
+  it("chooses the newest result across history and a standalone fallback without relying on array order", () => {
+    const earlier = fakeRecord("earlier");
+    const latest = fakeRecord("latest");
+    latest.snapshot.createdAt += 20;
+    const fallback = fakeSnapshot("not-in-history", 0.41);
+    fallback.createdAt += 10;
+    expect(saveLastSession(fallback)).toBe(true);
+    expect(addHistoryRecord(earlier)).toEqual([earlier]);
+    expect(getSessionForResults(null)).toEqual(fallback);
+    addHistoryRecord(latest);
+    addHistoryRecord(earlier);
+    expect(getSessionForResults(null)).toEqual(latest.snapshot);
+    expect(getSessionForResults(fallback.id)).toEqual(fallback);
+    expect(getSessionForResults("missing")).toBeNull();
+  });
+
+  it("does not discard a different snapshot just because its ID appears in history", () => {
+    const archived = fakeRecord("shared");
+    addHistoryRecord(archived);
+    const newer = { ...fakeSnapshot("shared", 0.45), createdAt: archived.snapshot.createdAt + 1 };
+    saveLastSession(newer);
+    addHistoryRecord(fakeRecord("next"));
+    expect(loadLastSession()).toEqual(newer);
+  });
+
+  it("keeps a fallback replaced by another tab during duplicate cleanup", () => {
+    const archived = fakeRecord("archived");
+    addHistoryRecord(archived);
+    saveLastSession(archived.snapshot);
+    const replacement = fakeSnapshot("another-tab", 0.37);
+    const read = window.localStorage.getItem;
+    let replaced = false;
+    window.localStorage.getItem = (key) => {
+      const value = read(key);
+      if (!replaced && key === "vsf:lastSession:v1") {
+        replaced = true;
+        store.set(key, JSON.stringify(replacement));
+      }
+      return value;
+    };
+    addHistoryRecord(fakeRecord("next"));
+    expect(replaced).toBe(true);
+    expect(loadLastSession()).toEqual(replacement);
+  });
+
   it("opens both the pending and persisted result by ID after a failed write", () => {
     const saved = fakeSnapshot("saved", 0.41);
     const pending = { ...fakeSnapshot("pending", 0.35), createdAt: saved.createdAt + 10 };
     saveLastSession(saved);
-    window.localStorage.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+    window.localStorage.setItem = () => {
+      throw new DOMException("Full", "QuotaExceededError");
+    };
     expect(saveLastSession(pending)).toBe(false);
 
     expect(getSessionForResults(saved.id)).toEqual(saved);
@@ -513,7 +618,9 @@ describe("storage: unfinished test progress", () => {
   it("distinguishes a temporarily unreadable draft from a deliberate removal", () => {
     expect(saveTestProgress(initial, null)).toBe("saved");
     const read = window.localStorage.getItem;
-    window.localStorage.getItem = () => { throw new DOMException("Blocked", "SecurityError"); };
+    window.localStorage.getItem = () => {
+      throw new DOMException("Blocked", "SecurityError");
+    };
     expect(saveTestProgress(initial, initial)).toBe("unavailable");
     expect(clearTestProgress(initial)).toBe(false);
     window.localStorage.getItem = read;
@@ -533,7 +640,7 @@ describe("storage: unfinished test progress", () => {
   it.each([
     ["deleting the result", () => deleteHistoryRecord(initial.id)],
     ["clearing history", clearHistory],
-    ["replacing history", () => saveHistory([]) ? [] : null],
+    ["replacing history", () => (saveHistory([]) ? [] : null)],
   ] as const)("does not restore a previously saved test after %s", (_name, remove) => {
     expect(saveTestProgress(initial, null)).toBe("saved");
     addHistoryRecord(fakeRecord(initial.id));
@@ -612,10 +719,15 @@ describe("storage: unfinished test progress", () => {
 
   it("skips corrupt or unsupported progress and can save a new test", () => {
     const key = "vsf:testProgress:v1";
-    store.set(key, JSON.stringify({
-      ...initial,
-      tests: [{ sensitivity: 0.28, testIndex: 2, measurement: { score: 120, avgCorrections: 0 } }],
-    }));
+    store.set(
+      key,
+      JSON.stringify({
+        ...initial,
+        tests: [
+          { sensitivity: 0.28, testIndex: 2, measurement: { score: 120, avgCorrections: 0 } },
+        ],
+      }),
+    );
     expect(loadTestProgress()).toBeNull();
     store.set(key, JSON.stringify({ ...initial, version: 11 }));
     expect(loadTestProgress()).toBeNull();

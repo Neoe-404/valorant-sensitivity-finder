@@ -12,23 +12,43 @@ vi.mock("react", () => ({
   useState: (initial: unknown) => {
     const index = host.index++;
     if (!(index in host.slots)) host.slots[index] = initial;
-    return [host.slots[index], (next: unknown) => {
-      host.slots[index] = typeof next === "function" ? next(host.slots[index]) : next;
-    }];
+    return [
+      host.slots[index],
+      (next: unknown) => {
+        host.slots[index] = typeof next === "function" ? next(host.slots[index]) : next;
+      },
+    ];
   },
   useCallback: (fn: unknown) => fn,
-  useEffect: (effect: () => void) => { effect(); },
+  useEffect: (effect: () => void) => {
+    effect();
+  },
 }));
 
 import { useSensitivitySession } from "../hooks/useSensitivitySession";
 import { DEFAULT_SETTINGS } from "../types";
 import { parseTestProgress } from "../lib/validation";
-import { clearHistory, clearLastSession, getSessionForResults, importResult, loadHistory, loadTestProgress } from "../lib/storage";
+import {
+  clearHistory,
+  clearLastSession,
+  getSessionForResults,
+  importResult,
+  loadHistory,
+  loadTestProgress,
+} from "../lib/storage";
 import { computeFlickScore, computeMicroScore, computeTrackingScore } from "../lib/scoring";
 import { TestRun } from "../lib/test-run";
 
 const settings = { ...DEFAULT_SETTINGS, mode: "quick" as const };
-const calibration = { durationMs: 2000, clicks: 6, avgMoveSpeed: 600, avgClickDelay: 300, avgReachDistance: 100, hitRate: 1, timestamp: 1 };
+const calibration = {
+  durationMs: 2000,
+  clicks: 6,
+  avgMoveSpeed: 600,
+  avgClickDelay: 300,
+  avgReachDistance: 100,
+  hitRate: 1,
+  timestamp: 1,
+};
 let store: Map<string, string>;
 let onStorage: ((event: Pick<StorageEvent, "key" | "storageArea">) => void) | undefined;
 function SessionHarness(run: TestRun | null = null, preferences = settings) {
@@ -37,19 +57,72 @@ function SessionHarness(run: TestRun | null = null, preferences = settings) {
 }
 function samples(valid: boolean): [FlickResult, TrackingResult, MicroResult] {
   return [
-    computeFlickScore({ targetRadius: 36, durationMs: 1000, records: valid ? [{
-      targetId: 1, targetX: 300, targetY: 100, targetRadius: 36, startX: 0, startY: 100,
-      spawnTime: 0, firstMoveTime: 160, hitTime: 380, hitX: 300, hitY: 100, hit: true,
-      pathSampleCount: 20, totalMouseDistance: 300, idealDistance: 300, correctionCount: 0,
-      overshoot: false, overshootDistance: 0, undershoot: false, reactionTime: 160, timeToTarget: 380,
-    }] : [] }),
-    computeTrackingScore({ targetRadius: 26, seed: 1, samples: valid ? [0, 16].map((t) => ({
-      t, cursorX: t, cursorY: 0, targetX: t, targetY: 0,
-    })) : [] }),
-    computeMicroScore({ targetRadius: 8, durationMs: 1000, records: valid ? [{
-      targetId: 1, targetX: 100, targetY: 100, targetRadius: 8, spawnTime: 0, hitTime: 700,
-      holdStartTime: 300, avgHoldError: 1, maxHoldError: 2, corrections: 0, holdMs: 400, completionTime: 700,
-    }] : [] }),
+    computeFlickScore({
+      targetRadius: 36,
+      durationMs: 1000,
+      records: valid
+        ? [
+            {
+              targetId: 1,
+              targetX: 300,
+              targetY: 100,
+              targetRadius: 36,
+              startX: 0,
+              startY: 100,
+              spawnTime: 0,
+              firstMoveTime: 160,
+              hitTime: 380,
+              hitX: 300,
+              hitY: 100,
+              hit: true,
+              pathSampleCount: 20,
+              totalMouseDistance: 300,
+              idealDistance: 300,
+              correctionCount: 0,
+              overshoot: false,
+              overshootDistance: 0,
+              undershoot: false,
+              reactionTime: 160,
+              timeToTarget: 380,
+            },
+          ]
+        : [],
+    }),
+    computeTrackingScore({
+      targetRadius: 26,
+      seed: 1,
+      samples: valid
+        ? [0, 16].map((t) => ({
+            t,
+            cursorX: t,
+            cursorY: 0,
+            targetX: t,
+            targetY: 0,
+          }))
+        : [],
+    }),
+    computeMicroScore({
+      targetRadius: 8,
+      durationMs: 1000,
+      records: valid
+        ? [
+            {
+              targetId: 1,
+              targetX: 100,
+              targetY: 100,
+              targetRadius: 8,
+              spawnTime: 0,
+              hitTime: 700,
+              holdStartTime: 300,
+              avgHoldError: 1,
+              maxHoldError: 2,
+              corrections: 0,
+              holdMs: 400,
+              completionTime: 700,
+            },
+          ]
+        : [],
+    }),
   ];
 }
 function finishSession(valid: boolean, repeatCallbacks = false) {
@@ -74,7 +147,8 @@ function completeRemaining(valid: boolean, repeatCallbacks = false, run: TestRun
     flow = SessionHarness(run);
   }
   expect(guard).toBeLessThan(40);
-  if (valid) expect(flow.finalSnapshot?.candidates.map((card) => card.sensitivity)).toEqual([...measured]);
+  if (valid)
+    expect(flow.finalSnapshot?.candidates.map((card) => card.sensitivity)).toEqual([...measured]);
   return flow;
 }
 
@@ -86,8 +160,12 @@ beforeEach(() => {
   vi.stubGlobal("window", {
     localStorage: {
       getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => { store.set(key, value); },
-      removeItem: (key: string) => { store.delete(key); },
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
     },
     addEventListener: (type: string, listener: typeof onStorage) => {
       if (type === "storage") onStorage = listener;
@@ -131,8 +209,10 @@ describe("session flow and result handoff", () => {
 
     host.slots = [];
     window.localStorage.setItem = (key, value) => {
-      const size = [...store].reduce((total, [name, stored]) =>
-        name === key ? total : total + name.length + stored.length, key.length + value.length);
+      const size = [...store].reduce(
+        (total, [name, stored]) => (name === key ? total : total + name.length + stored.length),
+        key.length + value.length,
+      );
       if (size > limit) throw new DOMException("Storage full", "QuotaExceededError");
       write(key, value);
     };
@@ -176,8 +256,12 @@ describe("session flow and result handoff", () => {
     }
     const beforeReload = SessionHarness().state;
     expect(beforeReload).toMatchObject({
-      stage: "testing", round: 2, currentSensitivity: 0.308, testIndex: 2,
-      completedTests: 11, remainingInRound: 4,
+      stage: "testing",
+      round: 2,
+      currentSensitivity: 0.308,
+      testIndex: 2,
+      completedTests: 11,
+      remainingInRound: 4,
     });
     const progress = loadTestProgress()!;
     expect(progress.version).toBe(10);
@@ -189,7 +273,9 @@ describe("session flow and result handoff", () => {
     expect(SessionHarness(restored, { ...settings, dpi: 1600 }).state).toEqual(beforeReload);
     const completed = completeRemaining(true, false, restored);
     expect(completed.finalSnapshot?.settings.dpi).toBe(800);
-    expect(completed.finalSnapshot?.candidates.map((card) => card.sensitivity)).toEqual([0.28, 0.35, 0.42, 0.308, 0.392]);
+    expect(completed.finalSnapshot?.candidates.map((card) => card.sensitivity)).toEqual([
+      0.28, 0.35, 0.42, 0.308, 0.392,
+    ]);
     expect(loadHistory()[0].id).toBe(progress.id);
     expect(loadTestProgress()).toBeNull();
   });
@@ -198,10 +284,17 @@ describe("session flow and result handoff", () => {
     const lowerBound = { ...settings, baseSensitivity: 0.05 };
     SessionHarness(null, lowerBound).finishCalibration(calibration);
     const before = SessionHarness(null, lowerBound);
-    expect(before.state).toMatchObject({ stage: "testing", completedTests: 0, remainingInRound: 6 });
+    expect(before.state).toMatchObject({
+      stage: "testing",
+      completedTests: 0,
+      remainingInRound: 6,
+    });
     before.recordTestResult(samples(true)[0]);
     expect(SessionHarness(null, lowerBound).state).toMatchObject({
-      stage: "testing", testIndex: 1, completedTests: 1, remainingInRound: 5,
+      stage: "testing",
+      testIndex: 1,
+      completedTests: 1,
+      remainingInRound: 5,
     });
   });
 
@@ -209,7 +302,9 @@ describe("session flow and result handoff", () => {
     SessionHarness().finishCalibration(calibration);
     SessionHarness().recordTestResult(samples(true)[0]);
     const progress = loadTestProgress()!;
-    expect(TestRun.restore({ ...progress, tests: [{ ...progress.tests[0], sensitivity: 0.42 }] })).toBeNull();
+    expect(
+      TestRun.restore({ ...progress, tests: [{ ...progress.tests[0], sensitivity: 0.42 }] }),
+    ).toBeNull();
   });
 
   it.each([1, 2, 3, 4, 5] as const)("migrates version %s progress to v10 on restore", (version) => {
@@ -262,7 +357,9 @@ describe("session flow and result handoff", () => {
     SessionHarness().finishCalibration(calibration);
     const persisted = loadTestProgress();
     const write = window.localStorage.setItem;
-    window.localStorage.setItem = () => { throw new DOMException("Storage full", "QuotaExceededError"); };
+    window.localStorage.setItem = () => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    };
     const results = samples(true);
     SessionHarness().recordTestResult(results[0]);
     expect(SessionHarness().state).toMatchObject({ stage: "testing", testIndex: 1 });
@@ -278,7 +375,8 @@ describe("session flow and result handoff", () => {
   it("retries saving a completed test from disk without running any scenes again", () => {
     const write = window.localStorage.setItem;
     window.localStorage.setItem = (key, value) => {
-      if (!key.startsWith("vsf:testProgress:")) throw new DOMException("Storage full", "QuotaExceededError");
+      if (!key.startsWith("vsf:testProgress:"))
+        throw new DOMException("Storage full", "QuotaExceededError");
       write(key, value);
     };
     const completed = finishSession(true);
@@ -307,6 +405,7 @@ describe("session flow and result handoff", () => {
     const id = flow.finalSnapshot!.id;
     expect(loadHistory()).toEqual([]);
     expect(getSessionForResults(id)).toEqual(flow.finalSnapshot);
+    expect(store.has("vsf:lastSession:v1")).toBe(true);
     const progress = loadTestProgress();
     expect(progress?.id).toBe(id);
 
@@ -315,7 +414,9 @@ describe("session flow and result handoff", () => {
     const restored = TestRun.restore(progress!)!;
     expect(restored.position).toBeNull();
     SessionHarness(restored);
-    expect(loadHistory().map(record => record.id)).toEqual([id]);
+    expect(loadHistory().map((record) => record.id)).toEqual([id]);
+    expect(store.has("vsf:lastSession:v1")).toBe(false);
+    expect(getSessionForResults(null)).toEqual(loadHistory()[0].snapshot);
     expect(loadTestProgress()).toBeNull();
   });
 
@@ -327,7 +428,8 @@ describe("session flow and result handoff", () => {
     newer.recordResult({ ...results[0], score: 75 });
     const write = window.localStorage.setItem;
     window.localStorage.setItem = (key, value) => {
-      if (key === "vsf:testProgress:v1") throw new DOMException("Storage full", "QuotaExceededError");
+      if (key === "vsf:testProgress:v1")
+        throw new DOMException("Storage full", "QuotaExceededError");
       write(key, value);
     };
     for (let i = 0; i < 14; i++) {
@@ -380,7 +482,9 @@ describe("session flow and result handoff", () => {
   });
 
   it("hands off the current result even when both persistence writes fail", () => {
-    window.localStorage.setItem = () => { throw new Error("QuotaExceededError"); };
+    window.localStorage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
     const flow = finishSession(true);
     expect(flow.state.stage).toBe("finalizing");
     expect(loadHistory()).toEqual([]);

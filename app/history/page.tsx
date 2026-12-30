@@ -125,10 +125,10 @@ export default function HistoryPage() {
   const selectedRec = records.find((r) => r.id === selected) ?? null;
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
-      <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <main className="tactical-page pb-12">
+      <header data-mark="HISTORY" className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow">History · 全部记录</p>
+          <p className="eyebrow">本机记录</p>
           <h1 className="mt-2 font-display text-4xl font-semibold uppercase tracking-wide sm:text-5xl">
             测试历史
           </h1>
@@ -211,7 +211,7 @@ export default function HistoryPage() {
       ) : (
         <>
           {/* 趋势图 */}
-          <section className="panel-featured p-6">
+          <section className="surface-elevated p-6">
             <h2 className="mb-4 flex items-center gap-2 font-display text-2xl font-semibold uppercase tracking-wide">
               <HistoryIcon size={18} className="text-accent" />
               测试趋势
@@ -221,7 +221,10 @@ export default function HistoryPage() {
 
           {/* 列表 */}
           <section className="mt-6 grid gap-4 lg:grid-cols-[1fr_340px]">
-            <ul aria-label="测试记录" className="panel min-w-0 divide-y divide-line/60">
+            <ul
+              aria-label="测试记录"
+              className="record-list surface-elevated min-w-0 divide-y divide-line/60"
+            >
               {records
                 .slice()
                 .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
@@ -279,7 +282,7 @@ export default function HistoryPage() {
                     {selected === r.id ? (
                       <Link
                         href={`/results?id=${r.id}`}
-                        className="col-start-1 row-start-2 mx-2 mb-3 w-fit rounded text-sm text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
+                        className="lg:hidden col-start-1 row-start-2 mx-2 mb-3 w-fit rounded text-sm text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
                       >
                         查看完整结果
                       </Link>
@@ -300,7 +303,7 @@ export default function HistoryPage() {
             {/* 详情 */}
             <div
               id="history-record-details"
-              className="panel p-5 lg:sticky lg:top-20 lg:self-start"
+              className="surface-elevated p-5 lg:sticky lg:top-20 lg:self-start"
             >
               <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-dim">详情</h2>
               {!selectedRec ? (
@@ -356,6 +359,9 @@ export default function HistoryPage() {
                         ))}
                     </ul>
                   </div>
+                  <Link href={`/results?id=${selectedRec.id}`} className="btn-primary w-full">
+                    查看完整结果
+                  </Link>
                 </div>
               )}
             </div>

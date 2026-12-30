@@ -832,7 +832,7 @@ export function AimArena({
     <AimContext.Provider value={value}>
       <div
         ref={containerRef}
-        className="fixed inset-0 z-50 overflow-hidden bg-void select-none"
+        className="test-chamber fixed inset-0 z-50 overflow-hidden bg-void select-none"
         style={{ touchAction: "none" }}
       >
         <canvas ref={canvasRef} className="absolute" aria-label="瞄准测试区域" />
